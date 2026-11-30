@@ -225,6 +225,15 @@
         "signature": "Meetings.titleMaxLength",
         "stripped_doc": "",
         "type": "Variable"
+      },
+      {
+        "def": "Meetings.links",
+        "desc": "Extra documents per meeting",
+        "doc": "Extra documents for meetings whose title contains a key (case-insensitive), shown as chips on the cards and in the agenda (default: nil). Values are URLs or { title = ..., url = ... } tables, e.g. { [\"Daily Standup\"] = { \"https://docs.google.com/spreadsheets/d/...\" } }",
+        "name": "links",
+        "signature": "Meetings.links",
+        "stripped_doc": "",
+        "type": "Variable"
       }
     ],
     "desc": "Meeting reminders from macOS Calendar: menu bar countdown, reminder cards and one-key Join",
@@ -444,6 +453,15 @@
         "doc": "Longest menu bar title, the ellipsis included (default: 22)",
         "name": "titleMaxLength",
         "signature": "Meetings.titleMaxLength",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.links",
+        "desc": "Extra documents per meeting",
+        "doc": "Extra documents for meetings whose title contains a key (case-insensitive), shown as chips on the cards and in the agenda (default: nil). Values are URLs or { title = ..., url = ... } tables, e.g. { [\"Daily Standup\"] = { \"https://docs.google.com/spreadsheets/d/...\" } }",
+        "name": "links",
+        "signature": "Meetings.links",
         "stripped_doc": "",
         "type": "Variable"
       }

@@ -46,6 +46,7 @@ local DEFAULTS = {
         "Found in Natural Language", "Scheduled Reminders" },
     remindSoloEvents = false, -- remind for events with no other people and no meeting link
     browserBundleID = nil,   -- open web meeting links in this browser (nil = default browser)
+    links = nil,             -- extra documents per meeting: { ["Daily Standup"] = { "https://..." } }
     menubar = true,
     titleMaxLength = 22,     -- longest menu bar title, "…" included
 }
@@ -53,7 +54,7 @@ local DEFAULTS = {
 -- Every option, including those whose default is nil (pairs() would skip them).
 local OPTIONS = { "refreshInterval", "headsUpMinutes", "headsUpSeconds", "startCard", "startCardMinutes",
     "snoozeSeconds", "joinWindowMinutes", "sound", "calendars", "ignoreCalendars", "remindSoloEvents",
-    "browserBundleID", "menubar", "titleMaxLength" }
+    "browserBundleID", "links", "menubar", "titleMaxLength" }
 
 local config = nil
 
@@ -149,6 +150,86 @@ local function findJoinLink(event)
     return nil
 end
 
+--------------------------------------------------------------------------------
+-- Document links (a sheet the meeting fills in, an agenda doc, ...)
+--------------------------------------------------------------------------------
+
+local DOC_TYPES = {
+    { kind = "Google Sheet", pattern = "https?://docs%.google%.com/spreadsheets/" .. URL_TAIL },
+    { kind = "Google Doc", pattern = "https?://docs%.google%.com/document/" .. URL_TAIL },
+    { kind = "Google Slides", pattern = "https?://docs%.google%.com/presentation/" .. URL_TAIL },
+    { kind = "Google Form", pattern = "https?://docs%.google%.com/forms/" .. URL_TAIL },
+    { kind = "Google Form", pattern = "https?://forms%.gle/" .. URL_TAIL },
+    { kind = "Drive file", pattern = "https?://drive%.google%.com/" .. URL_TAIL },
+    { kind = "Notion", pattern = "https?://[%w%-%.]*notion%.so/" .. URL_TAIL },
+    { kind = "Notion", pattern = "https?://[%w%-%.]*notion%.site/" .. URL_TAIL },
+    { kind = "Figma", pattern = "https?://[%w%.]*figma%.com/%a+/" .. URL_TAIL },
+    { kind = "Miro", pattern = "https?://miro%.com/app/board/" .. URL_TAIL },
+    { kind = "Airtable", pattern = "https?://airtable%.com/" .. URL_TAIL },
+    { kind = "Coda", pattern = "https?://coda%.io/d/" .. URL_TAIL },
+    { kind = "Confluence", pattern = "https?://[%w%-]+%.atlassian%.net/wiki/" .. URL_TAIL },
+    { kind = "Dropbox", pattern = "https?://[%w%.]*dropbox%.com/scl/" .. URL_TAIL },
+    { kind = "Dropbox", pattern = "https?://[%w%.]*dropbox%.com/s/" .. URL_TAIL },
+    { kind = "OneDrive", pattern = "https?://[%w%-%.]*sharepoint%.com/" .. URL_TAIL },
+    { kind = "OneDrive", pattern = "https?://onedrive%.live%.com/" .. URL_TAIL },
+    { kind = "Quip", pattern = "https?://[%w%-%.]*quip%.com/" .. URL_TAIL },
+}
+
+local function docKind(url)
+    for _, t in ipairs(DOC_TYPES) do
+        if url:match("^" .. t.pattern) then return t.kind end
+    end
+    return "File"
+end
+
+--- Documents for an event: { { url, title, kind } }, from (in order) Calendar
+--- attachments, links in the URL/location/notes, and `links` configured for
+--- meetings whose title contains a given text. Deduplicated by URL.
+local function findDocs(event, cfg)
+    local docs, seen = {}, {}
+    local function add(url, title, kind)
+        if not url or url == "" then return end
+        url = cleanURL(url)
+        if seen[url] then return end
+        seen[url] = true
+        docs[#docs + 1] = { url = url, title = (title and title ~= "") and title or nil, kind = kind or docKind(url) }
+    end
+    for _, file in ipairs(type(event.attachments) == "table" and event.attachments or {}) do
+        add(file.url, file.title)
+    end
+    for _, key in ipairs({ "url", "location", "notes" }) do
+        local field = event[key]
+        if type(field) == "string" and field ~= "" then
+            local found = {} -- in the order they appear in the text
+            for _, t in ipairs(DOC_TYPES) do
+                local from = 1
+                while true do
+                    local first, last = field:find(t.pattern, from)
+                    if not first then break end
+                    found[#found + 1] = { at = first, url = field:sub(first, last), kind = t.kind }
+                    from = last + 1
+                end
+            end
+            table.sort(found, function(a, b) return a.at < b.at end)
+            for _, f in ipairs(found) do add(f.url, nil, f.kind) end
+        end
+    end
+    local title = (event.title or ""):lower()
+    for match, list in pairs(type(cfg.links) == "table" and cfg.links or {}) do
+        if title:find(tostring(match):lower(), 1, true) then
+            for _, link in ipairs(type(list) == "table" and list or { list }) do
+                if type(link) == "table" then add(link.url, link.title) else add(link) end
+            end
+        end
+    end
+    return docs
+end
+
+--- A short label for a document: its name, else its kind ("Google Sheet").
+local function docLabel(doc)
+    return doc.title or doc.kind
+end
+
 --- The URL to open for a meeting link: Zoom and Teams links open their app
 --- directly when it's installed, instead of a browser tab that then asks.
 local function launchURL(link, zoomInstalled, teamsInstalled)
@@ -199,6 +280,7 @@ local function normalize(data, cfg)
                 tentative = e.myStatus == "tentative" or e.myStatus == "pending",
             }
             event.join = findJoinLink(e)
+            event.docs = findDocs(e, cfg)
             event.isMeeting = not event.allDay
                 and (cfg.remindSoloEvents or event.attendees > 1 or event.join ~= nil)
             if event.allDay then allDay[#allDay + 1] = event else events[#events + 1] = event end
@@ -345,15 +427,24 @@ end
 -- Opening meetings
 --------------------------------------------------------------------------------
 
-local function openMeeting(event)
-    if not (event and event.join) then return false end
-    local url = launchURL(event.join, state.zoomInstalled, state.teamsInstalled)
-    log("Joining '" .. event.title .. "': " .. url)
-    if url:match("^https?://") and config.browserBundleID then
+local function openURLRespectingBrowser(url)
+    if url:match("^https?://") and config and config.browserBundleID then
         hs.urlevent.openURLWithBundle(url, config.browserBundleID)
     else
         hs.urlevent.openURL(url)
     end
+end
+
+local function openDoc(doc)
+    log("Opening document: " .. doc.url)
+    openURLRespectingBrowser(doc.url)
+end
+
+local function openMeeting(event)
+    if not (event and event.join) then return false end
+    local url = launchURL(event.join, state.zoomInstalled, state.teamsInstalled)
+    log("Joining '" .. event.title .. "': " .. url)
+    openURLRespectingBrowser(url)
     state.dismissed[event.id] = true
     return true
 end
@@ -495,7 +586,10 @@ local function showCard(kind, event, slot)
     local headerSize, titleSize, detailSize, buttonSize = 11, 16, 12.5, 13
     local headerY, titleY, detailY = pad + 7, pad + 30, pad + 54
     local details = cardDetails(event)
-    local buttonsTop = (details ~= "" and detailY + 18 or titleY + 20)
+    local docs = event.docs or {}
+    local chipH, chipSize = 24, 12.5
+    local chipsTop = (details ~= "" and detailY + 17 or titleY + 19)
+    local buttonsTop = #docs > 0 and (chipsTop + chipH + 10) or chipsTop + 1
     local buttonH = 28
     local h = buttonsTop + buttonH + pad
 
@@ -545,6 +639,38 @@ local function showCard(kind, event, slot)
         })
     end
 
+    -- Document chips ("Standup sheet ↗"): open the doc, keep the card. Up to two,
+    -- then a "+N more" chip that opens the rest.
+    local chips = {}
+    if #docs > 0 then
+        local shown = #docs <= 2 and #docs or 1
+        for i = 1, shown do chips[#chips + 1] = { id = "doc" .. i, docs = { docs[i] }, label = docLabel(docs[i]) } end
+        if #docs > shown then
+            local rest = {}
+            for i = shown + 1, #docs do rest[#rest + 1] = docs[i] end
+            chips[#chips + 1] = { id = "doc" .. (shown + 1), docs = rest, label = string.format("+%d more", #rest) }
+        end
+        local cx = m + x0
+        local maxW = (contentW - 8 * (#chips - 1)) / #chips
+        for _, chip in ipairs(chips) do
+            local text = ellipsize(chip.label, maxW - 30, chipSize) .. "  ↗"
+            local cw = math.min(maxW, measure(text, chipSize) + 22)
+            canvas:appendElements({
+                id = chip.id, type = "rectangle", action = "fill", fillColor = CARD.button,
+                roundedRectRadii = { xRadius = 7, yRadius = 7 },
+                frame = { x = cx, y = m + chipsTop, w = cw, h = chipH },
+                trackMouseUp = true, trackMouseEnterExit = true,
+            }, {
+                id = chip.id .. ".label", type = "text", text = text, textFont = CARD.font, textSize = chipSize,
+                textColor = CARD.buttonText, textAlignment = "center", textLineBreak = "clip",
+                frame = { x = cx, y = m + chipsTop + textTop(chipH / 2, chipSize), w = cw, h = lineHeight(chipSize) },
+            })
+            chip.normal, chip.hover = CARD.button, CARD.buttonHover
+            cx = cx + cw + 8
+        end
+    end
+    card.chips = chips
+
     -- Buttons, left to right. Join is the primary (lime) action.
     local buttons = {}
     if event.join then
@@ -586,6 +712,18 @@ local function showCard(kind, event, slot)
 
     canvas:mouseCallback(function(_, message, id)
         local base = type(id) == "string" and id:gsub("%.label$", "") or id
+        for _, chip in ipairs(card.chips) do
+            if chip.id == base then
+                local index = elementIndex(canvas, chip.id)
+                if message == "mouseEnter" and index then
+                    canvas:elementAttribute(index, "fillColor", chip.hover)
+                elseif message == "mouseExit" and index then
+                    canvas:elementAttribute(index, "fillColor", chip.normal)
+                elseif message == "mouseUp" and not event.preview then
+                    for _, doc in ipairs(chip.docs) do openDoc(doc) end
+                end
+            end
+        end
         for _, b in ipairs(card.buttons) do
             if b.id == base then
                 local index = elementIndex(canvas, b.id)
@@ -783,6 +921,12 @@ local function buildMenu()
                     break
                 end
                 items[#items + 1] = eventMenuItem(e, t)
+                if e["end"] > t then
+                    for _, doc in ipairs(e.docs or {}) do
+                        items[#items + 1] = { title = "        ↗ " .. truncate(docLabel(doc), 48), indent = 1,
+                            fn = function() openDoc(doc) end, tooltip = doc.url }
+                    end
+                end
             end
         end
         section("Today · " .. dayLabel(t), today, tomorrow)
@@ -958,6 +1102,7 @@ local function ensureHelper(callback)
                     return callback(false)
                 end
                 writeFile(app .. "/Contents/Resources/source.sha256", stamp)
+                state.justBuilt = true
                 callback(true)
             end)
         end)
@@ -965,7 +1110,8 @@ local function ensureHelper(callback)
 end
 
 --- Read calendars through the helper and update everything.
-local function readCalendars()
+local readCalendars
+readCalendars = function()
     local t = now()
     local from, to = startOfDay(t), startOfDay(t) + 8 * 86400 -- today + the coming week
     local out = supportDir() .. "/events.json"
@@ -974,22 +1120,48 @@ local function readCalendars()
     -- (and the permission prompt) to it rather than to Hammerspoon.
     run("/usr/bin/open", { "-g", "-j", "-n", "-W", helperApp(), "--args",
         "--from", tostring(math.floor(from)), "--to", tostring(math.floor(to)), "--out", out }, function(_, output)
-        state.refreshing = false
+      -- `open -W` can return before the helper is done (it fails to wait on an app
+      -- that quits this fast: "Unable to block on application"), so wait for the
+      -- helper's file (written atomically) rather than reading it right away.
+      local deadline = now() + 20
+      local function collect()
+        state.waitTimer = nil
         local raw = readFile(out)
+        if (not raw or raw == "") and now() < deadline and state.started then
+            state.waitTimer = hs.timer.doAfter(0.1, collect)
+            return
+        end
+        state.refreshing = false
         local ok, data = pcall(hs.json.decode, raw or "")
         if not (ok and type(data) == "table") then
             setStatus("error", "The calendar helper didn't answer" .. (output ~= "" and (": " .. output) or ""))
             return
         end
         state.uses24h = data.uses24h ~= false
+        -- A rebuilt helper is a new app to macOS privacy controls (its code signature
+        -- changed), so a permission given to the old build reads as "denied" without
+        -- a prompt. Reset only the helper's own stale entry, once, so macOS asks again.
+        if data.status == "denied" and state.justBuilt and not state.resetTried then
+            state.resetTried = true
+            log("Calendar access belonged to the previous helper build; asking again")
+            setStatus("building", "Asking for calendar access for the updated helper…")
+            run("/usr/bin/tccutil", { "reset", "Calendar", HELPER_BUNDLE_ID }, function()
+                state.refreshing = true
+                readCalendars()
+            end)
+            return
+        end
         if data.status ~= "ok" then
             setStatus(data.status == "pending" and "building" or "denied", data.message)
             return
         end
+        state.justBuilt, state.resetTried = false, false
         state.events, state.allDay = normalize(data, config)
         state.updatedAt = now()
         setStatus("ok", nil)
         scheduleAlerts()
+      end
+      collect()
     end)
 end
 
@@ -1057,6 +1229,7 @@ function obj:stop()
     state.refreshTimer = cancelTimer(state.refreshTimer)
     state.alertTimer = cancelTimer(state.alertTimer)
     state.tickTimer = cancelTimer(state.tickTimer)
+    state.waitTimer = cancelTimer(state.waitTimer)
     if state.wakeWatcher then pcall(function() state.wakeWatcher:stop() end) end
     state.wakeWatcher = nil
     for id in pairs(state.cards) do closeCard(id) end
@@ -1094,7 +1267,9 @@ function obj:preview()
     local headsUp = setmetatable({ id = "preview-headsup", start = t + config.headsUpMinutes * 60, ["end"] = t + 35 * 60 }, { __index = sample })
     local starting = setmetatable({ id = "preview-start", start = t, ["end"] = t + 1800, title = "1:1 with Alex",
         attendees = 2, location = false, color = "#C6F03C",
-        join = { url = "https://us02web.zoom.us/j/123", service = "Zoom" } }, { __index = sample })
+        join = { url = "https://us02web.zoom.us/j/123", service = "Zoom" },
+        docs = { { url = "https://docs.google.com/spreadsheets/d/x", title = "Standup sheet", kind = "Google Sheet" } } },
+        { __index = sample })
     closeCard(headsUp.id)
     closeCard(starting.id)
     showCard("headsUp", headsUp, nextSlot())
@@ -1137,9 +1312,10 @@ end
 
 -- Exposed for tests.
 obj._internal = {
-    findJoinLink = findJoinLink, launchURL = launchURL, normalize = normalize, menubarText = menubarText,
+    findJoinLink = findJoinLink, findDocs = findDocs, launchURL = launchURL, normalize = normalize, menubarText = menubarText,
     alertPlan = alertPlan, joinTarget = joinTarget, duration = duration, spelled = spelled, clockTime = clockTime,
-    timeRange = timeRange, state = state, buildMenu = buildMenu, defaults = DEFAULTS,
+    timeRange = timeRange, state = state, buildMenu = buildMenu, defaults = DEFAULTS, showCard = showCard,
+    closeCard = function(id) closeCard(id) end,
 }
 
 -- Public configuration (set before :start(); see DEFAULTS above for meanings)

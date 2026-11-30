@@ -368,6 +368,10 @@ key or sign-in to set up.
 - **Start card** with a soft chime, which stays until you **Join**, **Snooze** or
   **Dismiss** (up to 10 minutes)
 - **One-key join** for the current meeting, or the next one starting within 15 minutes
+- **Meeting documents** one click away: files attached in Google Calendar (a sheet the
+  team fills in, Gemini notes), Docs/Sheets/Slides, Notion, Figma, Miro and similar links
+  in the description, or your own links per meeting. They show as chips on the cards
+  ("Standup sheet ↗") and under each meeting in the agenda
 - **Every video service**: Google Meet, Zoom, Teams, Webex, Slack huddles, FaceTime,
   Whereby. Zoom and Teams open straight in their apps when installed
 - **No noise**: skips all-day, declined and canceled events, and solo focus blocks
@@ -388,6 +392,9 @@ spoon.Meetings.ignoreCalendars = { "Birthdays", "Holidays" }
 spoon.Meetings.calendars = nil              -- or { "me@work.com" } for only these
 spoon.Meetings.remindSoloEvents = false     -- also remind for events without people or a link
 spoon.Meetings.browserBundleID = nil        -- e.g. "com.google.Chrome" for web links
+spoon.Meetings.links = {                    -- extra documents for meetings whose title contains a key
+    ["Daily Standup"] = { "https://docs.google.com/spreadsheets/d/..." },
+}
 
 spoon.Meetings:bindHotkeys({
     join   = {{"alt", "cmd"}, "m"},   -- join the current or next meeting
@@ -407,7 +414,12 @@ Command Line Tools: `xcode-select --install`) into
 
 Why a helper: Hammerspoon itself can't ask for calendar access, so the helper reads
 macOS Calendar (EventKit) on the spoon's behalf every 3 minutes, on wake, and when you
-pick **Refresh**.
+pick **Refresh**. When a spoon update changes the helper, macOS treats the rebuilt
+helper as a new app, so the spoon asks for calendar access once more.
+
+Google calendars shared with your account (a team calendar, for example) only reach
+macOS Calendar after you tick them at
+[calendar.google.com/calendar/syncselect](https://calendar.google.com/calendar/syncselect).
 
 ## 🔧 Advanced Usage
 

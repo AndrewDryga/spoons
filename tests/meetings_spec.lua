@@ -21,7 +21,8 @@ local function event(fields)
     local e = { id = fields.id or fields.title, title = fields.title, calendarId = fields.calendarId or "work",
         start = fields.start, ["end"] = fields["end"] or (fields.start + 1800), allDay = fields.allDay or false,
         attendees = fields.attendees or 3, myStatus = fields.myStatus or "accepted", status = fields.status or "confirmed",
-        availability = "busy", url = fields.url, location = fields.location, notes = fields.notes }
+        availability = "busy", url = fields.url, location = fields.location, notes = fields.notes,
+        attachments = fields.attachments }
     return e
 end
 
@@ -491,5 +492,138 @@ describe("Meetings menu on a quiet day", function()
             if a == "--to" then to = tonumber(openTask.args[i + 1]) end
         end
         eq(to - from, 8 * 86400, "reads today plus the coming week")
+    end)
+end)
+
+describe("Meetings documents", function()
+    local _, internal = (function() mock.new(); return loadMeetings() end)()
+    local cfg = internal.defaults
+    local SHEET = "https://docs.google.com/spreadsheets/d/1AbC_def/edit?usp=sharing"
+
+    it("finds document links in the description, never the Meet link or Google's boilerplate", function()
+        local docs = internal.findDocs({ notes = "Join with Google Meet: https://meet.google.com/abc-defg-hij\n" ..
+            "Learn more about Meet at: https://support.google.com/a/users/answer/9282720\nFill in: " .. SHEET .. "." }, cfg)
+        eq(#docs, 1)
+        eq(docs[1].url, SHEET)
+        eq(docs[1].kind, "Google Sheet")
+    end)
+
+    it("uses Calendar attachments with their file names", function()
+        local docs = internal.findDocs({ attachments = { { url = "https://drive.google.com/open?id=xyz", title = "Standup sheet" } } }, cfg)
+        eq(docs[1].title, "Standup sheet")
+        eq(docs[1].kind, "Drive file")
+    end)
+
+    it("adds configured links to meetings whose title contains the key", function()
+        local c = setmetatable({ links = { ["daily standup"] = { SHEET, { title = "Board", url = "https://miro.com/app/board/x=/" } } } },
+            { __index = cfg })
+        local docs = internal.findDocs({ title = "Team Daily Standup" }, c)
+        eq(#docs, 2)
+        eq(docs[1].kind, "Google Sheet")
+        eq(docs[2].title, "Board")
+        eq(#internal.findDocs({ title = "Sprint planning" }, c), 0)
+    end)
+
+    it("dedupes the same document from several places", function()
+        local c = setmetatable({ links = { Standup = SHEET } }, { __index = cfg })
+        local docs = internal.findDocs({ title = "Standup", notes = SHEET, attachments = { { url = SHEET, title = "Sheet" } } }, c)
+        eq(#docs, 1)
+        eq(docs[1].title, "Sheet", "the attachment (with its name) wins")
+    end)
+
+    it("shows a document chip on the card that opens it and keeps the card", function()
+        local world = setup({ events = { event{ title = "Standup", start = nineAM() + 60,
+            notes = "https://meet.google.com/abc-defg-hij", attachments = { { url = SHEET, title = "Standup sheet" } } } } })
+        world:advance(60)
+        local card = cards(world)[1]
+        eq(cardText(card, "doc1.label"), "Standup sheet  ↗")
+        world:click(card, "doc1")
+        eq(world.openedURLs[1], SHEET)
+        eq(#cards(world), 1, "the card stays up so you can still join")
+    end)
+
+    it("collapses more than two documents into '+N more'", function()
+        local world = setup({ events = { event{ title = "Review", start = nineAM() + 60, notes =
+            "https://docs.google.com/document/d/a https://docs.google.com/spreadsheets/d/b https://www.figma.com/design/c" } } })
+        world:advance(60)
+        local card = cards(world)[1]
+        eq(cardText(card, "doc1.label"), "Google Doc  ↗")
+        eq(cardText(card, "doc2.label"), "+2 more  ↗")
+        world:click(card, "doc2")
+        eq(#world.openedURLs, 2, "opens the rest")
+    end)
+
+    it("lists documents under their meeting in the agenda", function()
+        local world = setup({ events = { event{ title = "Standup", start = nineAM() + 3600,
+            attachments = { { url = SHEET, title = "Standup sheet" } } } } })
+        local found
+        for _, item in ipairs(world.menubars[1]:menu()) do
+            if item.title:find("↗ Standup sheet", 1, true) then found = item end
+        end
+        truthy(found, "document item in the menu")
+        found.fn()
+        eq(world.openedURLs[1], SHEET)
+    end)
+end)
+
+describe("Meetings helper timing", function()
+    it("waits for the helper's file when `open` returns before the helper is done", function()
+        local world, spoon = setup({ noStart = true, events = { event{ title = "Standup", start = nineAM() + 600 } } })
+        local write = world.commands.open
+        world.commands.open = function(args, task)
+            -- `open` returns at once ("Unable to block on application"); the helper
+            -- writes its answer 0.4s later
+            hs.timer.doAfter(0.4, function() write(args, task) end)
+            return 0
+        end
+        spoon:start()
+        world:advance(1)
+        eq(spoon._internal.state.status, "ok")
+        eq(world.menubars[1].title, "Standup · in 10m")
+    end)
+
+    it("reports an error if the helper never answers", function()
+        local world, spoon = setup({ noStart = true })
+        world.commands.open = function() return 0 end -- nothing written
+        spoon:start()
+        world:advance(25)
+        eq(spoon._internal.state.status, "error")
+        eq(world.menubars[1].title, "⚠︎")
+    end)
+end)
+
+describe("Meetings after a helper rebuild", function()
+    it("asks for calendar access again when the rebuilt helper reads as denied", function()
+        local world, spoon = setup({ noStart = true, events = { event{ title = "Standup", start = nineAM() + 600 } } })
+        local answer = world.commands.open
+        local reads, resets = 0, 0
+        world.commands.open = function(args, task)
+            reads = reads + 1
+            if reads == 1 then world.calendarData.status = "denied" else world.calendarData.status = "ok" end
+            return answer(args, task)
+        end
+        world.commands.tccutil = function(args)
+            resets = resets + 1
+            eq(table.concat(args, " "), "reset Calendar com.github.andrewdryga.spoons.meetings-helper")
+            return 0
+        end
+        spoon:start()
+        world:advance(1)
+        eq(resets, 1, "reset only the helper's own entry")
+        eq(spoon._internal.state.status, "ok")
+    end)
+
+    it("respects a real 'Don't Allow' (no reset loop, no reset without a rebuild)", function()
+        local world, spoon = setup({ noStart = true })
+        world.calendarData = { status = "denied", uses24h = true }
+        local resets = 0
+        world.commands.tccutil = function() resets = resets + 1; return 0 end
+        spoon:start()
+        world:advance(1)
+        eq(resets, 1, "one retry after the build")
+        spoon:refresh()
+        world:advance(1)
+        eq(resets, 1, "never again")
+        eq(spoon._internal.state.status, "denied")
     end)
 end)

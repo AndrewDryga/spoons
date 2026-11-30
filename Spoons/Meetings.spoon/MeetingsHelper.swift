@@ -10,10 +10,12 @@
 //     "message": String?, "uses24h": Bool, "generatedAt": Number,
 //     "calendars": [ { id, title, source, color } ],
 //     "events": [ { id, title, start, end, allDay, calendarId, location, url, notes,
-//                   attendees, myStatus, status, availability, organizer } ] }
+//                   attendees, myStatus, status, availability, organizer,
+//                   attachments: [ { url, title } ] } ] }
 
 import EventKit
 import Foundation
+import ObjectiveC
 
 func argument(_ name: String) -> String? {
     let args = CommandLine.arguments
@@ -82,6 +84,51 @@ func availability(_ value: EKEventAvailability) -> String {
     }
 }
 
+// Attachments (e.g. a Google Drive sheet attached in Google Calendar). EventKit has
+// no public API for them, so look for a private `attachments` collection and read
+// only NSString/NSURL-typed properties of each item (plain getters, safe to call):
+// the first http(s) value is the link, a file-name/title property the name.
+func attachments(of item: EKCalendarItem) -> [[String: String]] {
+    let object = item as NSObject
+    guard object.responds(to: NSSelectorFromString("attachments")),
+          let raw = object.value(forKey: "attachments") else { return [] }
+    var items: [AnyObject] = []
+    if let set = raw as? NSSet { items = set.allObjects as [AnyObject] }
+    else if let array = raw as? NSArray { items = array as [AnyObject] }
+
+    var out: [[String: String]] = []
+    for case let attachment as NSObject in items {
+        var link: String?
+        var name: String?
+        var cls: AnyClass? = object_getClass(attachment)
+        while let current = cls, current != NSObject.self {
+            var count: UInt32 = 0
+            if let properties = class_copyPropertyList(current, &count) {
+                for i in 0..<Int(count) {
+                    let property = properties[i]
+                    let key = String(cString: property_getName(property))
+                    let type = property_getAttributes(property).map { String(cString: $0) } ?? ""
+                    let isString = type.hasPrefix("T@\"NSString\"")
+                    let isURL = type.hasPrefix("T@\"NSURL\"")
+                    guard isString || isURL, attachment.responds(to: NSSelectorFromString(key)) else { continue }
+                    let value = attachment.value(forKey: key)
+                    let text = (value as? URL)?.absoluteString ?? (value as? String)
+                    guard let text = text, !text.isEmpty else { continue }
+                    if text.hasPrefix("http://") || text.hasPrefix("https://") {
+                        if link == nil { link = text }
+                    } else if name == nil, ["filename", "title", "displayname", "name"].contains(key.lowercased()) {
+                        name = text
+                    }
+                }
+                free(properties)
+            }
+            cls = class_getSuperclass(current)
+        }
+        if let link = link { out.append(["url": link, "title": name ?? ""]) }
+    }
+    return out
+}
+
 let store = EKEventStore()
 
 func fetchAndFinish() -> Never {
@@ -120,6 +167,8 @@ func fetchAndFinish() -> Never {
         if let url = event.url?.absoluteString { entry["url"] = url }
         if let notes = event.notes, !notes.isEmpty { entry["notes"] = String(notes.prefix(6000)) }
         if let organizer = event.organizer?.name { entry["organizer"] = organizer }
+        let files = attachments(of: event)
+        if !files.isEmpty { entry["attachments"] = files }
         events.append(entry)
     }
     finish(["status": "ok", "calendars": calendars, "events": events])
