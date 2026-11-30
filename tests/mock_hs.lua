@@ -345,6 +345,19 @@ function M.new()
         return false
     end
 
+    --- Click the canvas element with this id (as the user would).
+    function world:click(canvas, id)
+        assert(canvas._mouseCallback, "canvas has no mouse callback")
+        canvas._mouseCallback(canvas, "mouseUp", id, 1, 1)
+    end
+
+    --- Find a live canvas that has an element with this id.
+    function world:canvasWith(id)
+        for _, c in ipairs(self:liveCanvases()) do
+            for _, e in ipairs(c.elements) do if e.id == id then return c end end
+        end
+    end
+
     function world:liveCanvases()
         local out = {}
         for _, c in ipairs(self.canvases) do
@@ -446,6 +459,9 @@ function M.new()
             end
             function c:replaceElements(defs) self.elements = defs; return self end
             function c:behaviorByLabels() return self end
+            function c:clickActivating() return self end
+            function c:mouseCallback(fn) self._mouseCallback = fn; return self end
+            function c:imageFromCanvas() return { canvasImage = true } end
             function c:clickPassthrough() return self end
             world.canvases[#world.canvases + 1] = c
             return c
@@ -481,6 +497,7 @@ function M.new()
         pathForBundleID = function(bid) return world.installed[bid] end,
         infoForBundlePath = function(path) return world.bundleInfo and world.bundleInfo[path] end,
         watcher = { new = stubWatcher().new, terminated = 2, launched = 1, activated = 5 },
+        launchOrFocus = function(name) world.launched[#world.launched + 1] = name; return true end,
     }
 
     hs.window = {
@@ -631,7 +648,57 @@ function M.new()
     hs.task = { new = function() return { start = function(self) return self end } end }
 
     hs.pasteboard = { setContents = function(text) world.clipboard = text; return true end }
+
+    local json = require("json")
+    hs.json = { encode = json.encode, decode = json.decode }
+    hs.hash = { SHA256 = function(data)
+        local h = 0
+        for i = 1, #data do h = (h * 31 + data:byte(i)) % 4294967296 end
+        return string.format("%08x-%d", h, #data)
+    end }
+
+    -- hs.task: commands are answered by world.commands[<basename of path>](args, task)
+    -- returning exitCode, stdout, stderr; callbacks run on the next timer tick.
+    world.tasks, world.commands = {}, {}
+    hs.task = { new = function(path, callback, args)
+        local task = { path = path, args = args or {}, callback = callback }
+        function task:start()
+            world.tasks[#world.tasks + 1] = self
+            local name = path:match("([^/]+)$")
+            local handler = world.commands[name]
+            hs.timer.doAfter(0, function()
+                local code, out, err = 0, "", ""
+                if handler then code, out, err = handler(self.args, self) end
+                if self.callback then self.callback(code or 0, out or "", err or "") end
+            end)
+            return self
+        end
+        return task
+    end }
+
+    world.openedURLs, world.sounds, world.launched = {}, 0, {}
+    hs.urlevent = {
+        openURL = function(url) world.openedURLs[#world.openedURLs + 1] = url; return true end,
+        openURLWithBundle = function(url, bid) world.openedURLs[#world.openedURLs + 1] = url .. " @" .. bid; return true end,
+    }
+    hs.sound = { getByName = function() return { play = function() world.sounds = world.sounds + 1 end } end }
+
+    world.menubars = {}
+    hs.menubar = { new = function()
+        local m = { title = nil, deleted = false }
+        function m:setTitle(t) self.title = t; return self end
+        function m:setIcon(i, template) self.icon, self.template = i, template; return self end
+        function m:setMenu(fn) self.menuFn = fn; return self end
+        function m:setTooltip(t) self.tooltip = t; return self end
+        function m:delete() self.deleted = true end
+        function m:frame() return { x = 3000, y = 0, w = 120, h = 24 } end
+        function m:popupMenu(point) self.poppedAt = point; return self end
+        function m:menu() return type(self.menuFn) == "function" and self.menuFn() or self.menuFn end
+        world.menubars[#world.menubars + 1] = m
+        return m
+    end }
     hs.console = { clearConsole = function() end }
+    hs.caffeinate = { watcher = { new = stubWatcher().new, systemDidWake = 1, screensDidUnlock = 2, screensDidWake = 3 } }
     -- Load spoons the way Hammerspoon does, so init.lua itself can run under the mock.
     _G.spoon = {}
     hs.loadSpoon = function(name)
@@ -647,6 +714,17 @@ function M.new()
             end
         end,
     }
+
+    -- Sandbox HOME so nothing under test touches the real ~/Library (e.g. the
+    -- Meetings helper's build stamp, which would force a rebuild + new prompt).
+    world.home = os.tmpname()
+    os.remove(world.home)
+    os.execute("mkdir -p '" .. world.home .. "'")
+    M.realGetenv = M.realGetenv or os.getenv
+    os.getenv = function(name) -- luacheck: ignore 122 (sandboxing HOME on purpose)
+        if name == "HOME" then return world.home end
+        return M.realGetenv(name)
+    end
 
     _G.hs = hs
     world.hs = hs

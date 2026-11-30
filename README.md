@@ -20,6 +20,10 @@ Warning! Large chucks of this repo (especially documentation) are vibe-coded, so
 3. **[WindowManager](#windowmanager)** - Advanced tiling and fullscreen layout management
 4. **[ShowKeyPresses](#showkeypresses)** - Visualize keystrokes as overlay pills
 
+**Calendar:**
+
+5. **[Meetings](#meetings)** - Never miss a meeting: menu bar countdown, reminder cards and one-key Join
+
 ## 📦 Installation
 
 ### Method 1: Direct Download
@@ -28,6 +32,8 @@ Download the Spoons directly:
 - [WindowQuickJump.spoon.zip](https://github.com/AndrewDryga/spoons/releases/latest/download/WindowQuickJump.spoon.zip)
 - [WindowCycle.spoon.zip](https://github.com/AndrewDryga/spoons/releases/latest/download/WindowCycle.spoon.zip)
 - [WindowManager.spoon.zip](https://github.com/AndrewDryga/spoons/releases/latest/download/WindowManager.spoon.zip)
+- [ShowKeyPresses.spoon.zip](https://github.com/AndrewDryga/spoons/releases/latest/download/ShowKeyPresses.spoon.zip)
+- [Meetings.spoon.zip](https://github.com/AndrewDryga/spoons/releases/latest/download/Meetings.spoon.zip)
 
 Double-click the downloaded `.spoon.zip` files to install.
 
@@ -347,6 +353,61 @@ same vendor, e.g.:
 ```
 
 Missing apps are skipped so the rest of the layout still applies.
+
+## Meetings
+
+Never miss a meeting, and join it with one key. Reads every calendar in macOS
+Calendar (Google, iCloud, Exchange, ...), so there's no Google Cloud project, API
+key or sign-in to set up.
+
+### Features
+- **Menu bar countdown**: `Standup · in 12m`, `● Standup · 18m left` while it runs,
+  `Design review · 14:00` for later today; just an icon when your day is clear
+- **Agenda menu**: today, tomorrow and the next meetings of the week; click one to join
+- **Heads-up card** 5 minutes before, with **Join**; it hides itself after 20 seconds
+- **Start card** with a soft chime, which stays until you **Join**, **Snooze** or
+  **Dismiss** (up to 10 minutes)
+- **One-key join** for the current meeting, or the next one starting within 15 minutes
+- **Every video service**: Google Meet, Zoom, Teams, Webex, Slack huddles, FaceTime,
+  Whereby. Zoom and Teams open straight in their apps when installed
+- **No noise**: skips all-day, declined and canceled events, and solo focus blocks
+  (no other people and no meeting link)
+- Catches up after sleep (a heads-up still shows if the meeting hasn't started) and
+  shows on every Space, over fullscreen apps
+
+### Configuration
+
+```lua
+hs.loadSpoon("Meetings")
+
+-- Optional
+spoon.Meetings.headsUpMinutes = 5           -- heads-up card this long before (0 = off)
+spoon.Meetings.startCard = true             -- card when a meeting starts
+spoon.Meetings.sound = "Glass"              -- chime at the start (false = silent)
+spoon.Meetings.ignoreCalendars = { "Birthdays", "Holidays" }
+spoon.Meetings.calendars = nil              -- or { "me@work.com" } for only these
+spoon.Meetings.remindSoloEvents = false     -- also remind for events without people or a link
+spoon.Meetings.browserBundleID = nil        -- e.g. "com.google.Chrome" for web links
+
+spoon.Meetings:bindHotkeys({
+    join   = {{"alt", "cmd"}, "m"},   -- join the current or next meeting
+    agenda = {{"alt", "cmd"}, "a"},   -- open today's agenda
+}):start()
+
+spoon.Meetings:preview()             -- see how the cards look
+```
+
+### Setup
+
+The first `:start()` builds a tiny helper app (about 30 seconds; requires Xcode
+Command Line Tools: `xcode-select --install`) into
+`~/Library/Application Support/Hammerspoon/Meetings`. macOS then asks once whether
+**Hammerspoon Meetings** may access your calendar. If you said no, the menu offers
+**Allow Calendar Access…**, which opens the right Privacy setting.
+
+Why a helper: Hammerspoon itself can't ask for calendar access, so the helper reads
+macOS Calendar (EventKit) on the spoon's behalf every 3 minutes, on wake, and when you
+pick **Refresh**.
 
 ## 🔧 Advanced Usage
 

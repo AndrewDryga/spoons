@@ -1,0 +1,456 @@
+[
+  {
+    "Command": [],
+    "Constant": [],
+    "Constructor": [],
+    "Deprecated": [],
+    "Field": [],
+    "Function": [],
+    "Method": [
+      {
+        "def": "Meetings:start()",
+        "desc": "Start reminders, the menu bar item and calendar reads",
+        "doc": "Start reminders, the menu bar item and calendar reads.\n\nNotes:\n * The first start builds a small helper app (needs Xcode Command Line Tools) and macOS asks once to allow calendar access",
+        "name": "start",
+        "parameters": [],
+        "returns": [
+          "The Meetings object"
+        ],
+        "signature": "Meetings:start()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "Meetings:stop()",
+        "desc": "Stop reminders and remove the menu bar item",
+        "doc": "Stop reminders and remove the menu bar item and any cards.",
+        "name": "stop",
+        "parameters": [],
+        "returns": [
+          "The Meetings object"
+        ],
+        "signature": "Meetings:stop()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "Meetings:refresh()",
+        "desc": "Re-read the calendar now",
+        "doc": "Re-read the calendar now (it also refreshes every refreshInterval seconds and on wake).",
+        "name": "refresh",
+        "parameters": [],
+        "returns": [
+          "The Meetings object"
+        ],
+        "signature": "Meetings:refresh()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "Meetings:joinMeeting()",
+        "desc": "Join the current or next meeting",
+        "doc": "Join the current meeting, or the next one starting within joinWindowMinutes. Shows what's next if there is nothing to join yet.",
+        "name": "joinMeeting",
+        "parameters": [],
+        "returns": [
+          "The Meetings object"
+        ],
+        "signature": "Meetings:joinMeeting()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "Meetings:showAgenda()",
+        "desc": "Open today's agenda",
+        "doc": "Open the agenda menu under the menu bar item.",
+        "name": "showAgenda",
+        "parameters": [],
+        "returns": [
+          "The Meetings object"
+        ],
+        "signature": "Meetings:showAgenda()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "Meetings:preview()",
+        "desc": "Show sample reminder cards",
+        "doc": "Show a sample heads-up card and start card. Their buttons just close them.",
+        "name": "preview",
+        "parameters": [],
+        "returns": [
+          "The Meetings object"
+        ],
+        "signature": "Meetings:preview()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "Meetings:bindHotkeys(mapping)",
+        "desc": "Bind the join and agenda hotkeys",
+        "doc": "Bind hotkeys.\n\nParameters:\n * mapping - A table with optional keys:\n   * join - { mods, key } to join the current or next meeting\n   * agenda - { mods, key } to open the agenda menu",
+        "name": "bindHotkeys",
+        "parameters": [],
+        "returns": [
+          "The Meetings object"
+        ],
+        "signature": "Meetings:bindHotkeys(mapping)",
+        "stripped_doc": "",
+        "type": "Method"
+      }
+    ],
+    "Variable": [
+      {
+        "def": "Meetings.headsUpMinutes",
+        "desc": "Minutes before a meeting to show the heads-up card",
+        "doc": "Minutes before a meeting to show the heads-up card (default: 5; 0 = off)",
+        "name": "headsUpMinutes",
+        "signature": "Meetings.headsUpMinutes",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.headsUpSeconds",
+        "desc": "Seconds the heads-up card stays up",
+        "doc": "Seconds the heads-up card stays up before hiding itself (default: 20)",
+        "name": "headsUpSeconds",
+        "signature": "Meetings.headsUpSeconds",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.startCard",
+        "desc": "Show a card when a meeting starts",
+        "doc": "Show a card when a meeting starts, until you join or dismiss it (default: true)",
+        "name": "startCard",
+        "signature": "Meetings.startCard",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.startCardMinutes",
+        "desc": "Longest the start card stays up",
+        "doc": "Minutes after the start the start card hides itself (default: 10)",
+        "name": "startCardMinutes",
+        "signature": "Meetings.startCardMinutes",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.snoozeSeconds",
+        "desc": "How long Snooze hides the start card",
+        "doc": "Seconds Snooze hides the start card for (default: 60)",
+        "name": "snoozeSeconds",
+        "signature": "Meetings.snoozeSeconds",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.joinWindowMinutes",
+        "desc": "How soon a meeting must start for the join hotkey",
+        "doc": "The join hotkey also joins a meeting starting within this many minutes (default: 15)",
+        "name": "joinWindowMinutes",
+        "signature": "Meetings.joinWindowMinutes",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.sound",
+        "desc": "Chime when a meeting starts",
+        "doc": "System sound name played when a meeting starts (default: \"Glass\"; false = silent)",
+        "name": "sound",
+        "signature": "Meetings.sound",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.calendars",
+        "desc": "Only read these calendars",
+        "doc": "Calendar titles to read (default: nil = all calendars)",
+        "name": "calendars",
+        "signature": "Meetings.calendars",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.ignoreCalendars",
+        "desc": "Calendars to skip",
+        "doc": "Calendar titles to skip (default: Birthdays, Holidays, US Holidays, Siri Suggestions, ...)",
+        "name": "ignoreCalendars",
+        "signature": "Meetings.ignoreCalendars",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.remindSoloEvents",
+        "desc": "Also remind for solo events",
+        "doc": "Also remind for events with no other people and no meeting link (default: false)",
+        "name": "remindSoloEvents",
+        "signature": "Meetings.remindSoloEvents",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.browserBundleID",
+        "desc": "Browser for web meeting links",
+        "doc": "Bundle ID of the browser for web meeting links (default: nil = default browser)",
+        "name": "browserBundleID",
+        "signature": "Meetings.browserBundleID",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.refreshInterval",
+        "desc": "Seconds between calendar reads",
+        "doc": "Seconds between calendar reads (default: 180)",
+        "name": "refreshInterval",
+        "signature": "Meetings.refreshInterval",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.menubar",
+        "desc": "Show the menu bar item",
+        "doc": "Show the menu bar countdown and agenda (default: true)",
+        "name": "menubar",
+        "signature": "Meetings.menubar",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.titleMaxLength",
+        "desc": "Longest menu bar title",
+        "doc": "Longest menu bar title, the ellipsis included (default: 22)",
+        "name": "titleMaxLength",
+        "signature": "Meetings.titleMaxLength",
+        "stripped_doc": "",
+        "type": "Variable"
+      }
+    ],
+    "desc": "Meeting reminders from macOS Calendar: menu bar countdown, reminder cards and one-key Join",
+    "doc": "Meeting reminders from macOS Calendar: a menu bar countdown, a heads-up card before each meeting and a card when it starts, both with one-click Join, and a hotkey that joins the current or next meeting.\n\nDownload: [https://github.com/AndrewDryga/spoons/raw/main/Meetings.spoon.zip](https://github.com/AndrewDryga/spoons/raw/main/Meetings.spoon.zip)",
+    "items": [
+      {
+        "def": "Meetings:start()",
+        "desc": "Start reminders, the menu bar item and calendar reads",
+        "doc": "Start reminders, the menu bar item and calendar reads.\n\nNotes:\n * The first start builds a small helper app (needs Xcode Command Line Tools) and macOS asks once to allow calendar access",
+        "name": "start",
+        "parameters": [],
+        "returns": [
+          "The Meetings object"
+        ],
+        "signature": "Meetings:start()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "Meetings:stop()",
+        "desc": "Stop reminders and remove the menu bar item",
+        "doc": "Stop reminders and remove the menu bar item and any cards.",
+        "name": "stop",
+        "parameters": [],
+        "returns": [
+          "The Meetings object"
+        ],
+        "signature": "Meetings:stop()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "Meetings:refresh()",
+        "desc": "Re-read the calendar now",
+        "doc": "Re-read the calendar now (it also refreshes every refreshInterval seconds and on wake).",
+        "name": "refresh",
+        "parameters": [],
+        "returns": [
+          "The Meetings object"
+        ],
+        "signature": "Meetings:refresh()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "Meetings:joinMeeting()",
+        "desc": "Join the current or next meeting",
+        "doc": "Join the current meeting, or the next one starting within joinWindowMinutes. Shows what's next if there is nothing to join yet.",
+        "name": "joinMeeting",
+        "parameters": [],
+        "returns": [
+          "The Meetings object"
+        ],
+        "signature": "Meetings:joinMeeting()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "Meetings:showAgenda()",
+        "desc": "Open today's agenda",
+        "doc": "Open the agenda menu under the menu bar item.",
+        "name": "showAgenda",
+        "parameters": [],
+        "returns": [
+          "The Meetings object"
+        ],
+        "signature": "Meetings:showAgenda()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "Meetings:preview()",
+        "desc": "Show sample reminder cards",
+        "doc": "Show a sample heads-up card and start card. Their buttons just close them.",
+        "name": "preview",
+        "parameters": [],
+        "returns": [
+          "The Meetings object"
+        ],
+        "signature": "Meetings:preview()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "Meetings:bindHotkeys(mapping)",
+        "desc": "Bind the join and agenda hotkeys",
+        "doc": "Bind hotkeys.\n\nParameters:\n * mapping - A table with optional keys:\n   * join - { mods, key } to join the current or next meeting\n   * agenda - { mods, key } to open the agenda menu",
+        "name": "bindHotkeys",
+        "parameters": [],
+        "returns": [
+          "The Meetings object"
+        ],
+        "signature": "Meetings:bindHotkeys(mapping)",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "Meetings.headsUpMinutes",
+        "desc": "Minutes before a meeting to show the heads-up card",
+        "doc": "Minutes before a meeting to show the heads-up card (default: 5; 0 = off)",
+        "name": "headsUpMinutes",
+        "signature": "Meetings.headsUpMinutes",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.headsUpSeconds",
+        "desc": "Seconds the heads-up card stays up",
+        "doc": "Seconds the heads-up card stays up before hiding itself (default: 20)",
+        "name": "headsUpSeconds",
+        "signature": "Meetings.headsUpSeconds",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.startCard",
+        "desc": "Show a card when a meeting starts",
+        "doc": "Show a card when a meeting starts, until you join or dismiss it (default: true)",
+        "name": "startCard",
+        "signature": "Meetings.startCard",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.startCardMinutes",
+        "desc": "Longest the start card stays up",
+        "doc": "Minutes after the start the start card hides itself (default: 10)",
+        "name": "startCardMinutes",
+        "signature": "Meetings.startCardMinutes",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.snoozeSeconds",
+        "desc": "How long Snooze hides the start card",
+        "doc": "Seconds Snooze hides the start card for (default: 60)",
+        "name": "snoozeSeconds",
+        "signature": "Meetings.snoozeSeconds",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.joinWindowMinutes",
+        "desc": "How soon a meeting must start for the join hotkey",
+        "doc": "The join hotkey also joins a meeting starting within this many minutes (default: 15)",
+        "name": "joinWindowMinutes",
+        "signature": "Meetings.joinWindowMinutes",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.sound",
+        "desc": "Chime when a meeting starts",
+        "doc": "System sound name played when a meeting starts (default: \"Glass\"; false = silent)",
+        "name": "sound",
+        "signature": "Meetings.sound",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.calendars",
+        "desc": "Only read these calendars",
+        "doc": "Calendar titles to read (default: nil = all calendars)",
+        "name": "calendars",
+        "signature": "Meetings.calendars",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.ignoreCalendars",
+        "desc": "Calendars to skip",
+        "doc": "Calendar titles to skip (default: Birthdays, Holidays, US Holidays, Siri Suggestions, ...)",
+        "name": "ignoreCalendars",
+        "signature": "Meetings.ignoreCalendars",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.remindSoloEvents",
+        "desc": "Also remind for solo events",
+        "doc": "Also remind for events with no other people and no meeting link (default: false)",
+        "name": "remindSoloEvents",
+        "signature": "Meetings.remindSoloEvents",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.browserBundleID",
+        "desc": "Browser for web meeting links",
+        "doc": "Bundle ID of the browser for web meeting links (default: nil = default browser)",
+        "name": "browserBundleID",
+        "signature": "Meetings.browserBundleID",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.refreshInterval",
+        "desc": "Seconds between calendar reads",
+        "doc": "Seconds between calendar reads (default: 180)",
+        "name": "refreshInterval",
+        "signature": "Meetings.refreshInterval",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.menubar",
+        "desc": "Show the menu bar item",
+        "doc": "Show the menu bar countdown and agenda (default: true)",
+        "name": "menubar",
+        "signature": "Meetings.menubar",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "Meetings.titleMaxLength",
+        "desc": "Longest menu bar title",
+        "doc": "Longest menu bar title, the ellipsis included (default: 22)",
+        "name": "titleMaxLength",
+        "signature": "Meetings.titleMaxLength",
+        "stripped_doc": "",
+        "type": "Variable"
+      }
+    ],
+    "name": "Meetings",
+    "stripped_doc": "",
+    "submodules": [],
+    "type": "Module"
+  }
+]

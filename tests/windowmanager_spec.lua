@@ -192,7 +192,7 @@ describe("WindowManager with the real init.lua", function()
         local keys = {}
         for _, hk in ipairs(world.hotkeys) do if not hk.deleted then keys[#keys + 1] = hk.key end end
         table.sort(keys)
-        eq(table.concat(keys, " "), "1 2 3 ; f18 f19 f20 k")
+        eq(table.concat(keys, " "), "1 2 3 ; a f18 f19 f20 k m")
         for _, hk in ipairs(world.hotkeys) do
             if hk.key == ";" and not hk.deleted then
                 local mods = { table.unpack(hk.mods) }

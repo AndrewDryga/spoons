@@ -64,6 +64,17 @@ spoon.ShowKeyPresses:configure({
     toggle = { { "alt", "cmd" }, "k" }
 })
 
+-- Load Meetings Spoon: meeting reminders from macOS Calendar. Menu bar countdown,
+-- heads-up and start cards with one-click Join, ⌥⌘M joins the current or next
+-- meeting, ⌥⌘A opens today's agenda. The first start builds a small helper app and
+-- macOS asks once to allow calendar access.
+hs.loadSpoon("Meetings")
+---@diagnostic disable-next-line: undefined-global
+spoon.Meetings:bindHotkeys({
+    join = { { "alt", "cmd" }, "m" },
+    agenda = { { "alt", "cmd" }, "a" },
+}):start()
+
 -- Declarative per-screen tiles/layouts and multiscreen orchestration
 local function printDisplays()
     local list = hs.screen.allScreens()

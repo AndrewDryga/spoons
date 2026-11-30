@@ -130,6 +130,9 @@ Advanced window manager with tiling layouts and fullscreen space management.
 ### ShowKeyPresses.spoon
 Lightweight keystroke visualizer — shows typed keys and shortcuts as overlay pills.
 
+### Meetings.spoon
+Meeting reminders from macOS Calendar: menu bar countdown, reminder cards and one-key Join.
+
 ## Installation
 
 1. Download the desired .spoon.zip file
