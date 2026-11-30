@@ -277,7 +277,6 @@ local function normalize(data, cfg)
                 start = e.start, ["end"] = e["end"], allDay = e.allDay == true,
                 calendar = calTitle, color = cal.color, location = e.location,
                 attendees = tonumber(e.attendees) or 0, myStatus = e.myStatus,
-                tentative = e.myStatus == "tentative" or e.myStatus == "pending",
             }
             event.join = findJoinLink(e)
             event.docs = findDocs(e, cfg)
@@ -548,7 +547,6 @@ local function cardDetails(event)
     if location and location ~= "" and not location:match("https?://") then
         parts[#parts + 1] = location:gsub("%s+", " ")
     end
-    if event.tentative then parts[#parts + 1] = "you haven't accepted" end
     return table.concat(parts, " · ")
 end
 
@@ -840,13 +838,14 @@ end
 -- system colors (they follow light/dark menus and the selection highlight),
 -- template icons that macOS tints itself, calendar-colored dots, and a submenu
 -- per meeting for its details and actions.
+-- Sizes match macOS's own menus (NSFont.menuFont is 13 pt; small text 11 pt).
+-- Disabled rows (headers, details) use the plain label color and let macOS dim
+-- them once, exactly like native info rows; only enabled rows carry colors.
 local MENU = {
     font = ".AppleSystemUIFont", bold = ".AppleSystemUIFontBold",
-    size = 14, small = 12,
-    width = 340,        -- right edge of the right-aligned column (service, shortcut)
-    timeEnd = 46,       -- time column, right-aligned to here ("13:45", "Now")
-    weekTimeEnd = 76,   -- wider time column for "Fri 14:00"
-    gap = 12,           -- time column to title
+    size = 13, small = 11,
+    width = 330,        -- right edge of the right-aligned column (service, shortcut)
+    gap = 10,           -- widest time to the title column
 }
 
 local SERVICE_SHORT = {
@@ -876,12 +875,28 @@ local function rich(parts, tabs)
     return out
 end
 
-local function tabs(timeEnd)
+-- Columns: time (starts right after the calendar dot), title at `titleX`,
+-- service right-aligned at the menu's right edge.
+local function tabs(titleX)
     return {
-        { location = timeEnd, tabStopType = "right" },
-        { location = timeEnd + MENU.gap, tabStopType = "left" },
+        { location = titleX, tabStopType = "left" },
         { location = MENU.width, tabStopType = "right" },
     }
+end
+
+-- Where the title column starts: just past the widest time a row can show
+-- (measured in the menu font, once per clock style).
+local titleColumns = {}
+local function titleColumn(withDay)
+    local key = (state.uses24h and "24" or "12") .. (withDay and "d" or "")
+    if not titleColumns[key] then
+        local widest = 0
+        for _, sample in ipairs(state.uses24h and { "00:00", "18:48" } or { "10:00 AM", "12:48 PM" }) do
+            widest = math.max(widest, measure((withDay and "Wed " or "") .. sample, MENU.size, MENU.font))
+        end
+        titleColumns[key] = widest + MENU.gap
+    end
+    return titleColumns[key]
 end
 local RIGHT_TAB = { { location = MENU.width, tabStopType = "right" } }
 
@@ -964,7 +979,8 @@ local function calendarDot(hex)
     if dots[key] ~= nil then return dots[key] or nil end
     local ok, image = pcall(function()
         local c = hs.canvas.new({ x = 0, y = 0, w = 16, h = 16 })
-        c:appendElements({ type = "circle", action = "fill", center = { x = 8, y = 8 }, radius = 4.5,
+        -- on the right of the 16 pt image slot, so it sits close to the time
+        c:appendElements({ type = "circle", action = "fill", center = { x = 11.5, y = 8 }, radius = 4,
             fillColor = hexColor(hex) or { white = 0.6, alpha = 1 } })
         local img = c:imageFromCanvas()
         c:delete()
@@ -988,27 +1004,23 @@ local function showInCalendar(event)
 end
 
 -- Title text that fits between the title column and the right-aligned column.
-local function fitTitle(title, timeEnd, rightText, bold)
-    local room = MENU.width - (timeEnd + MENU.gap) - (rightText ~= "" and (measure(rightText, MENU.size) + 18) or 0)
+local function fitTitle(title, titleX, rightText, bold)
+    local room = MENU.width - titleX - (rightText ~= "" and (measure(rightText, MENU.size) + 18) or 0)
     return ellipsize(title, room, MENU.size, bold and MENU.bold or MENU.font)
 end
 
--- A meeting's submenu: details on top, then its actions.
+-- A meeting's submenu: details on top, then its actions. The detail rows are
+-- plain disabled items, so macOS draws them exactly like its own.
 local function eventSubmenu(e)
     local items = {
         { title = rich({ { e.title, bold = true } }), disabled = true },
-        { title = rich({ { date("%a ", e.start) .. timeRange(e.start, e["end"], state.uses24h) .. " · "
-            .. spelled(e["end"] - e.start), color = "secondaryLabelColor" } }), disabled = true },
+        { title = date("%a ", e.start) .. timeRange(e.start, e["end"], state.uses24h) .. " · "
+            .. spelled(e["end"] - e.start), disabled = true },
     }
     local meta = {}
     if e.calendar and e.calendar ~= "" then meta[#meta + 1] = e.calendar end
     if e.attendees > 1 then meta[#meta + 1] = e.attendees .. " people" end
-    if #meta > 0 then
-        items[#items + 1] = { title = rich({ { table.concat(meta, " · "), color = "secondaryLabelColor" } }), disabled = true }
-    end
-    if e.tentative then
-        items[#items + 1] = { title = rich({ { "Not accepted yet", color = "systemOrangeColor" } }), disabled = true }
-    end
+    if #meta > 0 then items[#items + 1] = { title = table.concat(meta, " · "), disabled = true } end
     items[#items + 1] = { title = "-" }
     if e.join then
         items[#items + 1] = { title = "Join " .. e.join.service, image = icon("video"), fn = function() openMeeting(e) end }
@@ -1025,9 +1037,9 @@ local function eventSubmenu(e)
     return items
 end
 
--- One meeting row: [dot]  time   title   service ▸
+-- One meeting row: [dot] time   title   service ▸
 local function eventRow(e, t, withDay)
-    local timeEnd = withDay and MENU.weekTimeEnd or MENU.timeEnd
+    local titleX = titleColumn(withDay)
     local past, current = e["end"] <= t, e.start <= t and t < e["end"]
     local when = clockTime(e.start, state.uses24h)
     if withDay then when = date("%a ", e.start) .. when end
@@ -1035,16 +1047,16 @@ local function eventRow(e, t, withDay)
     local service = e.join and (SERVICE_SHORT[e.join.service] or e.join.service) or ""
     local muted = past and "tertiaryLabelColor" or nil
     local title = rich({
-        { "\t" .. when, color = current and "systemGreenColor" or (muted or "secondaryLabelColor"), bold = current },
-        { "\t" .. fitTitle(e.title, timeEnd, service, current), color = muted or "labelColor", bold = current },
+        { when, color = current and "systemGreenColor" or (muted or "secondaryLabelColor"), bold = current },
+        { "\t" .. fitTitle(e.title, titleX, service, current), color = muted or "labelColor", bold = current },
         { "\t" .. service, color = "tertiaryLabelColor" },
-    }, tabs(timeEnd))
+    }, tabs(titleX))
     return { title = title, image = calendarDot(e.color), menu = eventSubmenu(e) }
 end
 
 local function sectionHeader(label, detail)
-    return { title = rich({ { label, bold = true, size = MENU.small, color = "secondaryLabelColor" },
-        { detail and ("   " .. detail) or "", size = MENU.small, color = "tertiaryLabelColor" } }), disabled = true }
+    return { title = rich({ { label, bold = true, size = MENU.small },
+        { detail and ("  " .. detail) or "", size = MENU.small } }), disabled = true }
 end
 
 local function buildMenu()
@@ -1056,16 +1068,15 @@ local function buildMenu()
 
     -- Status (setup, permission, errors)
     if state.status == "denied" then
-        add({ title = rich({ { "Calendar access is off", color = "secondaryLabelColor" } }), image = icon("warning"), disabled = true })
+        add({ title = rich({ { "Calendar access is off" } }), image = icon("warning"), disabled = true })
         add({ title = "Allow Calendar Access…", fn = function() hs.urlevent.openURL(PRIVACY_URL) end })
         separator()
     elseif state.status == "error" then
-        add({ title = rich({ { state.message or "Something went wrong", color = "secondaryLabelColor" } }),
-            image = icon("warning"), disabled = true })
+        add({ title = rich({ { state.message or "Something went wrong" } }), image = icon("warning"), disabled = true })
         add({ title = "Try Again", fn = function() obj:refresh() end })
         separator()
     elseif state.status == "building" or state.status == "starting" then
-        add({ title = rich({ { state.message or "Setting up calendar access…", color = "secondaryLabelColor" } }), disabled = true })
+        add({ title = rich({ { state.message or "Setting up calendar access…" } }), disabled = true })
         separator()
     end
 
@@ -1097,16 +1108,17 @@ local function buildMenu()
             end
             add(sectionHeader(label, dayLabel(from)))
             if #allDay > 0 then
-                add({ title = rich({ { "\tAll day", color = "secondaryLabelColor" },
-                    { "\t" .. ellipsize(table.concat(allDay, ", "), MENU.width - MENU.timeEnd - MENU.gap, MENU.size),
-                      color = "secondaryLabelColor" } }, tabs(MENU.timeEnd + 12)), disabled = true })
+                local titleX = titleColumn(false)
+                add({ title = rich({ { "All day" },
+                    { "\t" .. ellipsize(table.concat(allDay, ", "), MENU.width - titleX, MENU.size) } }, tabs(titleX)),
+                    disabled = true })
             end
             if #list == 0 and #allDay == 0 then
-                add({ title = rich({ { "No meetings", color = "tertiaryLabelColor" } }), disabled = true })
+                add({ title = rich({ { "No meetings" } }), disabled = true })
             end
             for i, e in ipairs(list) do
                 if max and i > max then
-                    add({ title = rich({ { string.format("%d more", #list - max), color = "tertiaryLabelColor" } }), disabled = true })
+                    add({ title = rich({ { string.format("%d more", #list - max) } }), disabled = true })
                     break
                 end
                 add(eventRow(e, t))

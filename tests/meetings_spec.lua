@@ -461,8 +461,10 @@ describe("Meetings join hotkey and menu", function()
         local early, current, later = findItem(menu, "\tEarly"), findItem(menu, "\tNow\t"), findItem(menu, "\tLater")
         eq(runWith(early, "Early").attrs.color.name, "tertiaryLabelColor", "past meeting is muted")
         eq(runWith(current, "Now").attrs.color.name, "systemGreenColor")
-        eq(itemText(later), "\t10:00\tLater\tMeet", "time | title | service columns")
-        eq(#runWith(later, "Later").attrs.paragraphStyle.tabStops, 3)
+        eq(itemText(later), "10:00\tLater\tMeet", "time | title | service columns")
+        local stops = runWith(later, "Later").attrs.paragraphStyle.tabStops
+        eq(#stops, 2); eq(stops[1].tabStopType, "left"); eq(stops[2].tabStopType, "right")
+        eq(runWith(later, "Later").attrs.font.size, 13, "native menu font size")
         truthy(later.image, "calendar-colored dot")
         truthy(findItem(menu, "Tomorrow standup"), "tomorrow is previewed")
         truthy(findItem(menu, "Today"), "section header")
@@ -478,7 +480,8 @@ describe("Meetings join hotkey and menu", function()
         eq(itemText(sub[1]), "Standup")
         contains(itemText(sub[2]), "10:00–10:30 · 30 min")
         eq(itemText(sub[3]), "me@work.example · 7 people")
-        eq(itemText(sub[4]), "Not accepted yet")
+        eq(sub[2].title, plain(sub[2].title), "detail rows are plain native items")
+        eq(sub[4].title, "-", "no RSVP row: synced events can't be answered from Calendar")
         local join, doc, copy, show = findItem(sub, "Join Google Meet"), findItem(sub, "Open Standup sheet"),
             findItem(sub, "Copy Meeting Link"), findItem(sub, "Show in Calendar")
         truthy(join.image and join.image.isTemplate, "template icon")
@@ -534,7 +537,7 @@ describe("Meetings menu on a quiet day", function()
         for _, item in ipairs(menu) do titles[#titles + 1] = itemText(item) end
         local text = table.concat(titles, "\n")
         contains(text, "Later this week")
-        contains(text, "\t" .. os.date("%a ", t + 4 * 86400) .. "09:00\tSync with Sam")
+        contains(text, "\n" .. os.date("%a ", t + 4 * 86400) .. "09:00\tSync with Sam")
         local openTask
         for _, task in ipairs(world.tasks) do if task.path == "/usr/bin/open" then openTask = task end end
         local from, to
