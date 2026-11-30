@@ -35,7 +35,7 @@ local DIMMED_ALPHA = 0.3       -- badges that no longer match the typed prefix
 --
 --   +--------------------------------------------+
 --   | +------+                                   |   pill height = badgeSize (30)
---   | |  A   |  Slack: SWIFT                     |   keycap = square, inset 3 on all sides
+--   | |  A   |  Slack: general                   |   keycap = square, inset 3 on all sides
 --   | +------+                                   |
 --   +--------------------------------------------+
 --     3      8                                 10

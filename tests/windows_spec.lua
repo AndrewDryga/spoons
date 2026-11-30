@@ -19,12 +19,12 @@ local function layout()
     local chrome = world:addApp{ name = "Google Chrome" }
     local music = world:addApp{ name = "Music" }
     local w = {}
-    w.slack = world:addWindow{ app = slack, title = "SWIFT", frame = { x = 0, y = 25, w = 1059, h = 938 } }
-    w.ghosttyHidden = world:addWindow{ app = ghostty, title = "caffeinate -dis", inactiveTab = true,
+    w.slack = world:addWindow{ app = slack, title = "general", frame = { x = 0, y = 25, w = 1059, h = 938 } }
+    w.ghosttyHidden = world:addWindow{ app = ghostty, title = "htop", inactiveTab = true,
         frame = { x = 0, y = 971, w = 1059, h = 579 } }
-    w.ghostty = world:addWindow{ app = ghostty, title = "…/Projects/os/blackwall", frame = { x = 0, y = 971, w = 1059, h = 579 } }
-    w.zed = world:addWindow{ app = zed, title = "coop", frame = { x = 1063, y = 25, w = 1714, h = 1520 } }
-    w.chrome = world:addWindow{ app = chrome, title = "Account settings", frame = { x = 2781, y = 25, w = 1059, h = 938 } }
+    w.ghostty = world:addWindow{ app = ghostty, title = "…/code/project", frame = { x = 0, y = 971, w = 1059, h = 579 } }
+    w.zed = world:addWindow{ app = zed, title = "main.go", frame = { x = 1063, y = 25, w = 1714, h = 1520 } }
+    w.chrome = world:addWindow{ app = chrome, title = "Settings", frame = { x = 2781, y = 25, w = 1059, h = 938 } }
     w.music = world:addWindow{ app = music, title = "Music", frame = { x = 2781, y = 971, w = 1059, h = 580 } }
     world.focused = w.zed
     return world, screen, w
@@ -41,7 +41,7 @@ describe("windows.currentSpaceWindows", function()
         local world, screen = layout()
         local Windows = load()
         eq(labels(Windows, Windows.currentSpaceWindows(screen)),
-            "Slack: SWIFT | Ghostty: …/Projects/os/blackwall | Zed: coop | Google Chrome: Account settings | Music: Music")
+            "Slack: general | Ghostty: …/code/project | Zed: main.go | Google Chrome: Settings | Music: Music")
         local _ = world
     end)
 
@@ -122,7 +122,7 @@ describe("windows.currentSpaceWindows", function()
         local minimized = world:addWindow{ app = app, title = "min", minimized = true, frame = { x = 700, y = 700, w = 300, h = 200 } }
         world.filterWindows = { w.slack, w.zed, minimized }
         local Windows = load()
-        eq(labels(Windows, Windows.currentSpaceWindows(screen)), "Slack: SWIFT | Zed: coop")
+        eq(labels(Windows, Windows.currentSpaceWindows(screen)), "Slack: general | Zed: main.go")
     end)
 
     it("returns an empty list for a nil screen", function()
