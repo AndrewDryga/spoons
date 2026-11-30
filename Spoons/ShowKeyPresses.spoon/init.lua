@@ -17,7 +17,7 @@ obj.logger         = hs.logger and hs.logger.new and hs.logger.new('ShowKeyPress
 
 -- Spoon metadata (keep aligned with folder name)
 obj.name           = "ShowKeyPresses"
-obj.version        = "1.1.0"
+obj.version        = "1.2.0"
 obj.author         = "Andrew Dryga"
 obj.homepage       = "https://github.com/AndrewDryga/spoons"
 obj.license        = "MIT - https://opensource.org/licenses/MIT"
@@ -69,6 +69,9 @@ obj.cfg            = {
     spaceLabel                = "Space",
     spaceMinWidth             = 72,
     spaceFontScale            = 1.0,
+
+    -- toggling
+    toggleAlert               = true, -- flash "Key overlay on/off" when toggled
 
     -- safety
     blacklistedApps           = { "1Password", "Bitwarden", "Keychain Access" },
@@ -259,7 +262,7 @@ local function measureText(text, fontName, fontSize)
     local cached = measureCache[key]
     if cached then return cached end
     if measureCount >= MEASURE_CACHE_LIMIT then measureCache, measureCount = {}, 0 end
-    local size = hs.drawing.getTextDrawingSize(text, { font = { name = fontName, size = fontSize } })
+    local size = hs.drawing.getTextDrawingSize(text, { font = fontName, size = fontSize })
     cached = { w = size.w, h = size.h }
     measureCache[key] = cached
     measureCount = measureCount + 1
@@ -554,11 +557,21 @@ function obj:init()
     return self
 end
 
+--- Merge configuration overrides into obj.cfg without starting.
+-- Parameters:
+--  cfg - table with configuration overrides
+-- Returns:
+--  self
+function obj:configure(cfg)
+    if cfg then for k, v in pairs(cfg) do self.cfg[k] = v end end
+    return self
+end
+
 --- Start the ShowKeyPresses spoon
 -- Parameters:
 --  cfg - table|nil with configuration overrides (merged into obj.cfg)
 function obj:start(cfg)
-    if cfg then for k, v in pairs(cfg) do self.cfg[k] = v end end
+    self:configure(cfg)
 
     if not hs.accessibilityState() then
         hs.alert.show("Enable Accessibility for Hammerspoon to show keys")
@@ -592,16 +605,35 @@ function obj:stop()
     return self
 end
 
---- Bind hotkeys for ShowKeyPresses
+--- Whether the overlay is currently running.
+function obj:isRunning()
+    return self._tap ~= nil
+end
+
+--- Turn the overlay on if it's off, off if it's on (with a brief alert unless
+-- cfg.toggleAlert is false).
+-- Returns:
+--  self
+function obj:toggle()
+    if self._tap then self:stop() else self:start() end
+    if self.cfg.toggleAlert then
+        if self._toggleAlert then hs.alert.closeSpecific(self._toggleAlert) end
+        self._toggleAlert = hs.alert.show(self._tap and "Key overlay on" or "Key overlay off", 0.8)
+    end
+    return self
+end
+
+--- Bind hotkeys for ShowKeyPresses. Calling it again replaces earlier bindings.
 -- Parameters:
 --  mapping - table with keys like:
 --    toggle = { modsTable, keyString }
 function obj:bindHotkeys(mapping)
-    if not mapping then return self end
-    local spec = {
-        toggle = function() if self._tap then self:stop() else self:start() end end
-    }
-    hs.spoons.bindHotkeysToSpec(spec, mapping)
+    for _, hotkey in ipairs(self._hotkeys or {}) do hotkey:delete() end
+    self._hotkeys = {}
+    if mapping and mapping.toggle then
+        local mods, key = mapping.toggle[1], mapping.toggle[2]
+        self._hotkeys[1] = hs.hotkey.bind(mods, key, function() self:toggle() end)
+    end
     return self
 end
 

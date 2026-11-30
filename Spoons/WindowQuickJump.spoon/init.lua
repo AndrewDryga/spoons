@@ -50,7 +50,7 @@ local TITLE_PADDING = 10       -- title to the pill's right edge (= the title's 
 local MIN_TITLE_WIDTH = 40
 local SHADOW_BLUR = 6
 local SHADOW_OFFSET = 1.5      -- down
-local SHADOW_MARGIN = 8        -- canvas room around the pill so the shadow isn't clipped
+local SCREEN_EDGE = 4          -- badges stay this far inside the screen's usable area
 
 -- Default configuration. Users override these via the public `obj.<name>` fields
 -- (see the bottom of this file); they are read into `config` at :start().
@@ -80,7 +80,8 @@ local state = {
     hotkey = nil,
     tap = nil,
     numActive = false,
-    targets = {},         -- { label, window, canvas }
+    targets = {},         -- { label, window, canvas, parts, dimmed }
+    overlays = {},        -- screen id -> one canvas covering that display
     drawnFrames = {},     -- badge frames drawn so far (to avoid overlaps)
     typed = "",           -- label prefix typed so far
     allowRetry = true,    -- allow one retry when the window list isn't ready yet
@@ -320,16 +321,34 @@ local function findNonOverlappingPosition(badgeFrame, existingFrames, padding)
     return adjusted
 end
 
--- Draw one badge with its top-left at `anchor` (nudged down past badges already
--- drawn). `scale` is the display's backing scale: the text baseline snaps to its
--- pixel grid so glyphs render crisp. Returns the canvas.
+-- One transparent canvas per display holds all of its badges: a single window to
+-- create and show instead of one per badge (measured 3-4x less main-thread time).
+-- Canvases ignore mouse events unless given a mouse callback, so clicks pass
+-- through to the windows underneath.
+local function overlayFor(screen)
+    local id = screen:id()
+    local overlay = state.overlays[id]
+    if not overlay then
+        local full = screen:fullFrame()
+        local canvas = hs.canvas.new({ x = full.x, y = full.y, w = full.w, h = full.h })
+        canvas:level(hs.canvas.windowLevels.overlay)
+        overlay = { canvas = canvas, origin = { x = full.x, y = full.y }, usable = screen:frame() }
+        state.overlays[id] = overlay
+    end
+    return overlay
+end
+
+-- Draw one badge into its display's overlay, top-left at `anchor` (kept inside the
+-- screen and nudged down past badges already drawn). `scale` is the display's
+-- backing scale: the text baseline snaps to its pixel grid so glyphs render crisp.
+-- Returns { canvas, parts } where parts lists each element's colors for dimming.
 --
--- Canvas elements, in order: [1] pill (with shadow), [2] keycap, [3] label,
--- [4] title, [5] accent ring (last, so nothing covers it).
+-- Elements per badge (ids "badge<n>.<part>"): pill (with shadow), key, label,
+-- title, ring (last, so nothing covers it).
 --
 -- `keyWidths` maps label length -> keycap width for this pass, so every label of
 -- the same length gets an identical key ("SA" and "SS" match).
-local function drawBadge(anchor, label, title, isActive, scale, keyWidths)
+local function drawBadge(n, screen, anchor, label, title, isActive, scale, keyWidths)
     local badge = config.badge
     local style = isActive and STYLE.focused or STYLE.normal
     local metrics = config.metrics
@@ -352,40 +371,51 @@ local function drawBadge(anchor, label, title, isActive, scale, keyWidths)
     local textTop = baseline - metrics.ascender
     local lineH = math.ceil(metrics.ascender - metrics.descender) + 1
 
-    local frame = findNonOverlappingPosition({ x = anchor.x, y = anchor.y, w = w, h = h },
-        state.drawnFrames, badge.padding)
+    local overlay = overlayFor(screen)
+    local usable = overlay.usable
+    local frame = findNonOverlappingPosition({
+        x = math.max(usable.x + SCREEN_EDGE, math.min(anchor.x, usable.x + usable.w - w - SCREEN_EDGE)),
+        y = math.max(usable.y + SCREEN_EDGE, anchor.y),
+        w = w, h = h,
+    }, state.drawnFrames, badge.padding)
+    frame.y = math.min(frame.y, usable.y + usable.h - h - SCREEN_EDGE) -- never below the screen
     table.insert(state.drawnFrames, frame)
 
-    local m = SHADOW_MARGIN
-    local canvas = hs.canvas.new({ x = frame.x - m, y = frame.y - m, w = w + 2 * m, h = h + 2 * m })
-    canvas:level(hs.canvas.windowLevels.overlay)
-    canvas:alpha(1.0)
+    local canvas = overlay.canvas
+    local x, y = frame.x - overlay.origin.x, frame.y - overlay.origin.y -- canvas-local
+    local first = canvas:elementCount() + 1
+    local id = "badge" .. n .. "."
+    local shadow = { blurRadius = SHADOW_BLUR, color = STYLE.shadow, offset = { h = -SHADOW_OFFSET, w = 0 } }
 
     canvas:appendElements({
+        id = id .. "pill",
         type = "rectangle",
         action = "fill",
         fillColor = style.pill,
         roundedRectRadii = { xRadius = PILL_RADIUS, yRadius = PILL_RADIUS },
-        frame = { x = m, y = m, w = w, h = h },
+        frame = { x = x, y = y, w = w, h = h },
         withShadow = true,
-        shadow = { blurRadius = SHADOW_BLUR, color = STYLE.shadow, offset = { h = -SHADOW_OFFSET, w = 0 } },
+        shadow = shadow,
     }, {
+        id = id .. "key",
         type = "rectangle",
         action = "fill",
         fillGradient = "linear",
         fillGradientColors = { style.keyTop, style.keyBot },
         fillGradientAngle = 90,
         roundedRectRadii = { xRadius = PILL_RADIUS - KEYCAP_INSET, yRadius = PILL_RADIUS - KEYCAP_INSET },
-        frame = { x = m + KEYCAP_INSET, y = m + KEYCAP_INSET, w = keyW, h = keyH },
+        frame = { x = x + KEYCAP_INSET, y = y + KEYCAP_INSET, w = keyW, h = keyH },
     }, {
+        id = id .. "label",
         type = "text",
         text = keyText,
         textFont = BOLD_FONT,
         textSize = fontSize,
         textColor = style.label,
         textAlignment = "center",
-        frame = { x = m + KEYCAP_INSET, y = m + textTop, w = keyW, h = lineH },
+        frame = { x = x + KEYCAP_INSET, y = y + textTop, w = keyW, h = lineH },
     }, {
+        id = id .. "title",
         type = "text",
         text = shownTitle,
         textFont = REGULAR_FONT,
@@ -393,33 +423,67 @@ local function drawBadge(anchor, label, title, isActive, scale, keyWidths)
         textColor = style.title,
         textAlignment = "left",
         textLineBreak = "clip",
-        frame = { x = m + titleX, y = m + textTop, w = titleW + 1, h = lineH },
+        frame = { x = x + titleX, y = y + textTop, w = titleW + 1, h = lineH },
     })
+    local parts = {
+        { first, "fillColor", style.pill },
+        { first, "shadow", shadow },
+        { first + 1, "fillGradientColors", { style.keyTop, style.keyBot } },
+        { first + 2, "textColor", style.label },
+        { first + 3, "textColor", style.title },
+    }
 
     local bw = badge.borderWidth
     if bw > 0 then
         -- Centered on a path inset by half the stroke, so it fills exactly the
         -- outermost `bw` points of the pill (whole pixels for whole-point widths).
         canvas:appendElements({
+            id = id .. "ring",
             type = "rectangle",
             action = "stroke",
             strokeColor = style.ring,
             strokeWidth = bw,
             roundedRectRadii = { xRadius = PILL_RADIUS - bw / 2, yRadius = PILL_RADIUS - bw / 2 },
-            frame = { x = m + bw / 2, y = m + bw / 2, w = w - bw, h = h - bw },
+            frame = { x = x + bw / 2, y = y + bw / 2, w = w - bw, h = h - bw },
         })
+        parts[#parts + 1] = { first + 4, "strokeColor", style.ring }
     end
 
-    canvas:show()
-    return canvas
+    return { canvas = canvas, parts = parts }
+end
+
+local function fade(color, factor)
+    local out = {}
+    for k, v in pairs(color) do out[k] = v end
+    out.alpha = (color.alpha or 1) * factor
+    return out
+end
+
+-- Fade a badge's colors (all its elements share one canvas with other badges, so
+-- dimming one badge means scaling its own colors, not the canvas alpha).
+local function setBadgeAlpha(target, factor)
+    for _, part in ipairs(target.parts) do
+        local index, attribute, value = part[1], part[2], part[3]
+        if attribute == "fillGradientColors" then
+            value = { fade(value[1], factor), fade(value[2], factor) }
+        elseif attribute == "shadow" then
+            value = { blurRadius = value.blurRadius, offset = value.offset, color = fade(value.color, factor) }
+        else
+            value = fade(value, factor)
+        end
+        pcall(function() target.canvas:elementAttribute(index, attribute, value) end)
+    end
 end
 
 -- Dim the badges that no longer match what's been typed.
 local function refreshDimming()
     local typed = state.typed
     for _, target in ipairs(state.targets) do
-        local matches = typed == "" or target.label:sub(1, #typed) == typed
-        pcall(function() target.canvas:alpha(matches and 1.0 or DIMMED_ALPHA) end)
+        local dim = typed ~= "" and target.label:sub(1, #typed) ~= typed
+        if dim ~= (target.dimmed == true) then
+            setBadgeAlpha(target, dim and DIMMED_ALPHA or 1.0)
+            target.dimmed = dim
+        end
     end
 end
 
@@ -436,9 +500,10 @@ local function exitNumberMode()
     safeStop(state.tap)
     state.tap = nil
 
-    for _, target in ipairs(state.targets) do
-        safeDelete(target.canvas)
+    for _, overlay in pairs(state.overlays) do
+        safeDelete(overlay.canvas)
     end
+    state.overlays = {}
     state.targets = {}
     state.drawnFrames = {}
     state.typed = ""
@@ -515,13 +580,14 @@ local function enterNumberMode()
     local startedAt = config.debug and hs.timer.absoluteTime()
 
     local screens = config.allScreens and Windows.screensFocusedFirst() or { Windows.focusedScreen() }
-    local records, scales = {}, {}
+    local records, recScreens, scales = {}, {}, {}
     for _, group in ipairs(Windows.windowsByScreen(screens)) do
         local okScale, mode = pcall(function() return group.screen:currentMode() end)
         local scale = (okScale and type(mode) == "table" and tonumber(mode.scale)) or 1
         for _, rec in ipairs(group.windows) do
             if #records < config.maxWindows then
                 records[#records + 1] = rec
+                recScreens[#records] = group.screen
                 scales[#records] = scale
             end
         end
@@ -544,6 +610,7 @@ local function enterNumberMode()
     state.numActive = true
     state.typed = ""
     state.drawnFrames = {}
+    state.overlays = {}
     state.targets = {}
 
     local labels = hintLabels(#records, config.hintChars)
@@ -568,8 +635,14 @@ local function enterNumberMode()
     for i, rec in ipairs(records) do
         local isActive = focusedWindowId ~= nil and rec.id == focusedWindowId
         local anchor = { x = rec.frame.x + padding, y = rec.frame.y + padding }
-        local canvas = drawBadge(anchor, labels[i], Windows.label(rec), isActive, scales[i], keyWidths)
-        state.targets[#state.targets + 1] = { label = labels[i], window = rec.window, canvas = canvas }
+        local drawn = drawBadge(i, recScreens[i], anchor, labels[i], Windows.label(rec), isActive, scales[i], keyWidths)
+        state.targets[#state.targets + 1] = { label = labels[i], window = rec.window,
+            canvas = drawn.canvas, parts = drawn.parts }
+    end
+
+    -- One show per display, once all of its badges are in place.
+    for _, overlay in pairs(state.overlays) do
+        overlay.canvas:show()
     end
 
     if startedAt then

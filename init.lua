@@ -48,15 +48,21 @@ spoon.WindowQuickJump:bindHotkeys({
     toggle = { { "" }, "f20" }
 }):start()
 
--- Load ShowKeyPresses Spoon (keystroke overlay; load after WindowQuickJump so taps observe digits in number mode)
--- hs.loadSpoon("ShowKeyPresses")
--- spoon.ShowKeyPresses:start({
---     showText = true, -- shows typed characters too
---     position = "center",
---     fontSize = 26,
---     maxPills = 2,
---     pillBg   = { white = 0, alpha = 0.72 },
--- })
+-- Load ShowKeyPresses Spoon (keystroke overlay for demos and recordings). Off by
+-- default; ⌥⌘K turns it on and off (Left ⌥ + Left ⌘ + ⌥/Enter + K on the keyboard:
+-- macOS doesn't distinguish the two ⌥ keys). Load after WindowQuickJump so taps
+-- observe digits in number mode.
+hs.loadSpoon("ShowKeyPresses")
+---@diagnostic disable-next-line: undefined-global
+spoon.ShowKeyPresses:configure({
+    showText = true, -- shows typed characters too
+    position = "center",
+    fontSize = 26,
+    maxPills = 2,
+    pillBg   = { white = 0, alpha = 0.72 },
+}):bindHotkeys({
+    toggle = { { "alt", "cmd" }, "k" }
+})
 
 -- Declarative per-screen tiles/layouts and multiscreen orchestration
 local function printDisplays()
@@ -83,15 +89,24 @@ local bundle_ids = {
     apple_music = "com.apple.Music",
 }
 
+-- Golden ratio, for proportional grids.
+local PHI = (1 + math.sqrt(5)) / 2
+
 -- Per-screen declarative configuration:
 local screens_config = {
     ["LG ULTRAGEAR+"] = {
+        -- Golden-ratio grid on the screen's usable area: side | center | side columns
+        -- at 1 : φ : 1 with 4px gaps; the side columns split φ : 1 into top/bottom
+        -- rows with a 2px gap. On the LG's 3840x1520 usable area that is exactly
+        -- 1059 | 1714 | 1059 wide and 938 / 580 tall; sizes follow the usable area,
+        -- so a moved Dock or another monitor needs no edits.
+        grid = { columns = { 1, PHI, 1 }, rows = { PHI, 1 }, gap = { x = 4, y = 2 } },
         tiles = {
-            ["Top"]          = { anchor = "top-center", w = 1714, h = 1520 },
-            ["Top Left"]     = { anchor = "top-left", w = 1059, h = 938 },
-            ["Top Right"]    = { anchor = "top-right", w = 1059, h = 938 },
-            ["Bottom Left"]  = { anchor = "bottom-left", w = 1059, h = 580 },
-            ["Bottom Right"] = { anchor = "bottom-right", w = 1059, h = 580 },
+            ["Top"]          = { col = 2 }, -- center column, full height
+            ["Top Left"]     = { col = 1, row = 1 },
+            ["Bottom Left"]  = { col = 1, row = 2 },
+            ["Top Right"]    = { col = 3, row = 1 },
+            ["Bottom Right"] = { col = 3, row = 2 },
         },
         layouts = {
             {
@@ -140,62 +155,6 @@ local screens_config = {
             --         [4] = { bundle_ids.ghostty },
             --     },
             -- },
-            {
-                name = "Terminal",
-                hotkey = { mods = { "cmd" }, key = "3" },
-                focusApp = bundle_ids.ghostty,
-                space_layouts = {
-                    [1] = {
-                        ["Top"]          = { bundle_ids.ghostty },
-                        ["Top Left"]     = { bundle_ids.slack },
-                        ["Top Right"]    = { bundle_ids.chrome },
-                        ["Bottom Left"]  = { bundle_ids.zed },
-                        ["Bottom Right"] = { bundle_ids.apple_music, bundle_ids.dash },
-                    },
-                },
-            },
-        },
-    },
-
-    -- Same layout as the LG, scaled to a 3440x1415 usable area (menu bar on
-    -- this screen, Dock on the laptop): golden-ratio columns/rows, 4px/2px gaps.
-    ["DELL U3415W"] = {
-        tiles = {
-            ["Top"]          = { anchor = "top-center", w = 1534, h = 1415 },
-            ["Top Left"]     = { anchor = "top-left", w = 949, h = 873 },
-            ["Top Right"]    = { anchor = "top-right", w = 949, h = 873 },
-            ["Bottom Left"]  = { anchor = "bottom-left", w = 949, h = 540 },
-            ["Bottom Right"] = { anchor = "bottom-right", w = 949, h = 540 },
-        },
-        layouts = {
-            {
-                name = "Editor",
-                hotkey = { mods = { "cmd" }, key = "1" },
-                focusApp = bundle_ids.zed,
-                space_layouts = {
-                    [1] = {
-                        ["Top"]          = { bundle_ids.zed },
-                        ["Top Left"]     = { bundle_ids.slack },
-                        ["Bottom Left"]  = { bundle_ids.ghostty },
-                        ["Top Right"]    = { bundle_ids.chrome },
-                        ["Bottom Right"] = { bundle_ids.dash, bundle_ids.apple_music },
-                    },
-                },
-            },
-            {
-                name = "Browser",
-                hotkey = { mods = { "cmd" }, key = "2" },
-                focusApp = bundle_ids.chrome,
-                space_layouts = {
-                    [1] = {
-                        ["Top"]          = { bundle_ids.chrome },
-                        ["Top Left"]     = { bundle_ids.slack },
-                        ["Top Right"]    = { bundle_ids.zed },
-                        ["Bottom Left"]  = { bundle_ids.ghostty },
-                        ["Bottom Right"] = { bundle_ids.apple_music, bundle_ids.dash },
-                    },
-                },
-            },
             {
                 name = "Terminal",
                 hotkey = { mods = { "cmd" }, key = "3" },
@@ -286,4 +245,8 @@ spoon.WindowManager:configure({
     notifications = false, -- Enable/disable visual notifications (set to false to disable)
     startup_delay = 0.2,   -- Delay before auto-applying layout on startup (seconds)
     profiles = screens_config,
+}):bindHotkeys({
+    -- Capture the current arrangement as a ready-to-paste layout (clipboard + console):
+    -- ⌥⌘; (Left ⌥ + Left ⌘ + ⌥/Enter + ;). ⌥⌘L would take over Downloads in Chrome/Finder.
+    capture = { { "alt", "cmd" }, ";" },
 }):start()

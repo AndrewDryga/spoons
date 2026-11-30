@@ -176,21 +176,18 @@ It's useful for demos, video recordings, and live streams where you want to show
 ```lua
 hs.loadSpoon("ShowKeyPresses")
 
--- Basic example
-spoon.ShowKeyPresses:start({
+-- Configure without starting, and toggle it with a hotkey (flashes "Key overlay on/off")
+spoon.ShowKeyPresses:configure({
     showText = true,               -- show letters/digits; set false to show only shortcuts/specials
     position = "center",           -- "center" | "bottomcenter" | "topcenter"
     fontSize = 26,
     maxPills = 2,
     pillBg = { white = 0, alpha = 0.72 },
+}):bindHotkeys({
+    toggle = {{"ctrl", "alt", "cmd"}, "k"}
 })
-```
 
-Optional hotkey to toggle:
-```lua
-spoon.ShowKeyPresses:bindHotkeys({
-    toggle = {{"cmd","alt"}, "k"}
-})
+-- Or control it from code: :start() / :stop() / :toggle() / :isRunning()
 ```
 
 ## WindowManager
@@ -210,6 +207,8 @@ This Spoon works around macOS limitations by hopping between Spaces and maintain
 - **Fullscreen management** with deterministic space ordering
 - **App auto-launch** ensures required apps are running
 - **Layout hotkeys** for quick layout switching
+- **Proportional grids** so one profile fits the screen's real usable area (Dock and menu bar included)
+- **Capture** the current arrangement as a ready-to-paste layout
 
 ### Configuration
 
@@ -278,10 +277,49 @@ spoon.WindowManager:start()
 
 ### Tile Definitions
 
-Tiles are defined with an anchor point and dimensions:
-- `anchor` - Position reference: "topleft", "top", "topright", "left", "center", "right", "bottomleft", "bottom", "bottomright"
-- `wPct`, `hPct` - Width/height as percentage of screen (0.0 to 1.0)
-- `w`, `h` - Absolute width/height in pixels (alternative to percentages)
+Tiles are always relative to the screen's usable area (without the menu bar and Dock).
+A tile is one of:
+
+- **Grid cell** (recommended): give the profile a `grid` and refer to cells. Columns
+  and rows are weights; gaps are fixed pixels. Cells always fill the usable area
+  exactly, so the same profile works on any monitor and follows Dock changes.
+
+  ```lua
+  local PHI = (1 + math.sqrt(5)) / 2
+  ["LG ULTRAGEAR+"] = {
+      grid = { columns = { 1, PHI, 1 }, rows = { PHI, 1 }, gap = { x = 4, y = 2 } },
+      tiles = {
+          ["Center"]      = { col = 2 },          -- omit `row` to span all rows
+          ["Top Left"]    = { col = 1, row = 1 },
+          ["Bottom Left"] = { col = 1, row = 2 },
+          ["Wide Top"]    = { col = 1, colSpan = 2, row = 1 },
+      },
+  }
+  ```
+- **Fractional rectangle**: `{ xPct = 0.25, yPct = 0, wPct = 0.5, hPct = 1 }`
+- **Anchored**: an `anchor` ("top-left", "top", "top-right", "left", "center", "right",
+  "bottom-left", "bottom", "bottom-right") with `wPct`/`hPct` (0.0 to 1.0) or
+  absolute `w`/`h` in pixels
+
+`spoon.WindowManager:tileFrames()` returns the frame each tile gets right now.
+
+### Capturing a Layout
+
+Arrange your windows, then capture them as a layout instead of writing it by hand:
+
+```lua
+spoon.WindowManager:bindHotkeys({
+    capture = {{"alt", "cmd"}, ";"},  -- or call spoon.WindowManager:captureLayout()
+})
+```
+
+The capture puts each app in the tile any of its windows fills and lists fullscreen
+Spaces in order. It copies ready-to-paste Lua to the clipboard and prints it to the
+console. Apps with no window in a tile (a floating utility, a stray Finder window) stay
+out of the layout: they're listed as commented-out lines, each with a proposed
+fractional tile, so you can opt in by uncommenting. It never switches Spaces:
+fullscreen Spaces come from WindowManager's Space cache, and one that was never
+scanned is marked in the output.
 
 ### Space Layouts
 

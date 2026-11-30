@@ -9,7 +9,7 @@ obj.__index = obj
 
 -- Metadata
 obj.name = "WindowManager"
-obj.version = "1.2.0"
+obj.version = "1.3.0"
 obj.author = "Andrew Dryga"
 obj.homepage = "https://github.com/AndrewDryga/spoons"
 obj.license = "MIT - https://opensource.org/licenses/MIT"
@@ -52,7 +52,13 @@ local T = {
         CREATE_TIMEOUT = 2.0,
         CREATE_POLL_INTERVAL = 0.1,
         SETTLE_ZERO_GRACE = 0.3, -- accept "app has no windows to place" after this long, vs burning the timeout
-        SET_DELAY = 0.1,
+        SET_DELAY = 0.1,             -- minimum between focusing a window and making it fullscreen
+        FOCUS_POLL_INTERVAL = 0.02,  -- while confirming that window really is frontmost
+        FOCUS_TIMEOUT = 0.5,         -- then go fullscreen anyway, as the old fixed delay did
+        FOCUS_RETRIES = 3,           -- re-focus if macOS puts its own window back in front
+        -- A fullscreen enter/exit animates for well under this. Space hops block until
+        -- their animation ends, so these are the only animations a layout can leave running.
+        ANIMATION_WINDOW = 1.0,
         EXIT_TIMEOUT = 1.2,
         EXIT_POLL_INTERVAL = 0.12,
         EXIT_KEY_DELAY = 0.18,
@@ -72,6 +78,7 @@ local T = {
     UI = {
         APPLESCRIPT_DELAY = 0.12,
         SECOND_TILING_PASS_DELAY = 0.18,
+        INTERRUPT_SETTLE_DELAY = 0.3, -- after interrupting a layout mid fullscreen animation
         SCREEN_DEBOUNCE_DELAY = 1.0,
         NOTIFICATION_DURATION = 3.0,
     },
@@ -105,6 +112,8 @@ local state = {
     active_operations = {},     -- track active async operations for cleanup
     operation_id = 0,           -- incrementing ID for operations
     current_operation_id = 0,   -- token for the in-flight layout op (cancellation)
+    last_transition_at = 0,     -- when we last started a fullscreen enter/exit animation
+    pending_layout_timer = nil, -- restarts an interrupted layout
     last_notification = nil,    -- track last notification for updates
 }
 
@@ -134,6 +143,12 @@ function Logger:info(fmt, ...) self:log(2, fmt, ...) end
 function Logger:warn(fmt, ...) self:log(3, fmt, ...) end
 
 function Logger:error(fmt, ...) self:log(4, fmt, ...) end
+
+-- Record that a fullscreen enter/exit animation was just started (see
+-- T.FULLSCREEN.ANIMATION_WINDOW and the interrupt handling in M.apply_layout).
+local function mark_transition()
+    state.last_transition_at = hs.timer.secondsSinceEpoch()
+end
 
 -- User notifications for important events
 local Notifier = {}
@@ -586,6 +601,7 @@ local function exit_fullscreen_for_app(app, callback)
     -- walk) that froze Hammerspoon's main loop ~0.5s per app. The app is already
     -- frontmost on its own fullscreen Space here, so no activate is needed; the
     -- direct/keyboard methods + the poll below remain as fallbacks.
+    mark_transition()
     local menu_ok = pcall(function() app:selectMenuItem({ "View", "Exit Full Screen" }) end)
     Logger:debug("selectMenuItem exit-fullscreen for '%s' (ok=%s)", app_name, tostring(menu_ok))
 
@@ -619,6 +635,7 @@ local function exit_fullscreen_for_app(app, callback)
 
         if still_fs then
             Logger:debug("Trying keyboard fallback for '%s'", app_name)
+            mark_transition()
             pcall(function()
                 hs.eventtap.keyStroke({ "cmd", "ctrl" }, "f", 0)
             end)
@@ -1095,8 +1112,68 @@ end
 -- Tile Frame Calculation
 --------------------------------------------------------------------------------
 
-local function compute_tile_frame(tile_spec, screen)
+-- Edges of weighted cells laid along a span with fixed gaps between them:
+-- { {start, end}, ... }. Edges (not sizes) are rounded, so the cells always tile
+-- the span exactly with no accumulated rounding drift.
+local function grid_edges(start, length, weights, gap)
+    local total = 0
+    for _, weight in ipairs(weights) do total = total + weight end
+    local usable = length - gap * (#weights - 1)
+    local edges, pos = {}, start
+    for i, weight in ipairs(weights) do
+        local size = usable * weight / total
+        edges[i] = { math.floor(pos + 0.5), math.floor(pos + size + 0.5) }
+        pos = pos + size + gap
+    end
+    return edges
+end
+
+-- Cell range for one axis of a grid tile: { first, last } (1-based, inclusive).
+-- An omitted index spans the whole axis.
+local function grid_span(index, span, count)
+    if index == nil then return 1, count end
+    local first = math.max(1, math.min(count, index))
+    local last = math.max(first, math.min(count, first + (span or 1) - 1))
+    return first, last
+end
+
+-- Frame of a grid tile ({ col, colSpan, row, rowSpan }) on `frame`, the screen's
+-- usable area. The profile's grid = { columns = {weights}, rows = {weights},
+-- gap = { x = px, y = px } } sizes cells proportionally, so the same grid fits
+-- any monitor and follows Dock/menu-bar changes.
+local function compute_grid_frame(tile_spec, frame, grid)
+    local gap = grid.gap or {}
+    local cols = grid_edges(frame.x, frame.w, grid.columns or { 1 }, gap.x or 0)
+    local rows = grid_edges(frame.y, frame.h, grid.rows or { 1 }, gap.y or 0)
+    local c1, c2 = grid_span(tile_spec.col, tile_spec.colSpan, #cols)
+    local r1, r2 = grid_span(tile_spec.row, tile_spec.rowSpan, #rows)
+    local x, y = cols[c1][1], rows[r1][1]
+    return hs.geometry.rect(x, y, cols[c2][2] - x, rows[r2][2] - y)
+end
+
+-- Tile specs, all relative to the screen's usable area:
+--   * grid cell:   { col = 2 } / { col = 1, row = 2 } (needs the profile's `grid`)
+--   * fractional:  { xPct = 0.1, yPct = 0, wPct = 0.5, hPct = 1 }
+--   * anchored:    { anchor = "top-left", w = 1059, h = 938 } or wPct/hPct sizes
+local function compute_tile_frame(tile_spec, screen, grid)
     local frame = screen:frame()
+
+    if tile_spec.col or tile_spec.row then
+        if type(grid) == "table" then
+            return compute_grid_frame(tile_spec, frame, grid)
+        end
+        Logger:warn("Grid tile used but the profile has no grid; using the full screen")
+        return hs.geometry.rect(frame.x, frame.y, frame.w, frame.h)
+    end
+
+    if tile_spec.xPct or tile_spec.yPct then
+        return hs.geometry.rect(
+            math.floor(frame.x + frame.w * (tile_spec.xPct or 0) + 0.5),
+            math.floor(frame.y + frame.h * (tile_spec.yPct or 0) + 0.5),
+            math.floor(frame.w * (tile_spec.wPct or 1) + 0.5),
+            math.floor(frame.h * (tile_spec.hPct or 1) + 0.5))
+    end
+
     local w, h
 
     if tile_spec.w and tile_spec.h then
@@ -1305,7 +1382,7 @@ local function apply_tiling(tilingMap, appWindows, target_screen)
         if not tile_spec then
             Logger:warn("Tile '%s' has no spec", tileName)
         else
-            local frame = compute_tile_frame(tile_spec, target_screen)
+            local frame = compute_tile_frame(tile_spec, target_screen, profile and profile.grid)
 
             for _, bid in ipairs(bundleIDs) do
                 local entry = appWindows[bid]
@@ -1402,12 +1479,31 @@ local function make_window_fullscreen(win, bid, callback)
         pcall(function() win:unminimize() end)
     end
 
-    -- Focus window
+    -- Focus the window and confirm it is really frontmost before going fullscreen:
+    -- right after a Space switch macOS may put its own most-recently-used window
+    -- back in front, so re-assert focus while polling. SET_DELAY stays the minimum
+    -- wait; after FOCUS_TIMEOUT we go fullscreen anyway, as the old fixed delay did.
+    -- Tracked via pollUntil, so an interrupted layout no longer fullscreens a
+    -- window after the fact.
     pcall(function() win:focus() end)
-
-    -- Delay then set fullscreen
-    hs.timer.doAfter(T.FULLSCREEN.SET_DELAY, function()
-        Logger:debug("Setting fullscreen for '%s' window", bid)
+    local target_id = win:id()
+    local focused_at = hs.timer.secondsSinceEpoch()
+    local refocused = 0
+    pollUntil("fs_focus_" .. tostring(bid), function()
+        local front = hs.window.frontmostWindow()
+        local is_front = front ~= nil and front:id() == target_id
+        if not is_front and refocused < T.FULLSCREEN.FOCUS_RETRIES then
+            refocused = refocused + 1
+            pcall(function() win:focus() end)
+        end
+        return is_front and (hs.timer.secondsSinceEpoch() - focused_at) >= T.FULLSCREEN.SET_DELAY
+    end, {
+        interval = T.FULLSCREEN.FOCUS_POLL_INTERVAL,
+        timeout = T.FULLSCREEN.FOCUS_TIMEOUT,
+    }, function(confirmed)
+        Logger:debug("Setting fullscreen for '%s' window (focus confirmed=%s, re-focused %d)",
+            bid, tostring(confirmed), refocused)
+        mark_transition()
         local ok = pcall(function() win:setFullScreen(true) end)
         if not ok then
             Logger:error("Failed to set fullscreen for '%s'", bid)
@@ -1467,10 +1563,10 @@ local function apply_fullscreen(fullscreenOrder, appWindows, target_screen, on_d
                     if not success then
                         Logger:warn("Failed to return to first space after fullscreen")
                     end
-                    -- Continue with next window from correct space
-                    hs.timer.doAfter(0.1, function()
-                        process_next(nil)
-                    end)
+                    -- Continue with the next window. No extra delay here: the hop
+                    -- already waited for arrival (plus HOP_SETTLE_DELAY), and
+                    -- make_window_fullscreen confirms focus before acting.
+                    process_next(nil)
                 end)
                 return
             elseif was_adopted then
@@ -1944,8 +2040,17 @@ function M.apply_layout(layout)
         state.is_discovering_spaces = false
         -- Store the layout to apply after cleanup
         state._pending_layout = layout
-        -- Longer delay to let windows settle after interruption
-        hs.timer.doAfter(0.3, function()
+        -- Space hops block until their animation ends, so the only macOS animation
+        -- the cancelled layout can leave running is a fullscreen enter/exit. If none
+        -- started recently there is nothing to settle: restart right away. Otherwise
+        -- keep the settle delay that has always been used here.
+        local since = hs.timer.secondsSinceEpoch() - (state.last_transition_at or 0)
+        local delay = (since < T.FULLSCREEN.ANIMATION_WINDOW) and T.UI.INTERRUPT_SETTLE_DELAY or 0
+        Logger:debug("Restarting with '%s' in %.2fs (last fullscreen transition %.2fs ago)",
+            layout.name or "unnamed", delay, since)
+        if state.pending_layout_timer then state.pending_layout_timer:stop() end
+        state.pending_layout_timer = hs.timer.doAfter(delay, function()
+            state.pending_layout_timer = nil
             local pending = state._pending_layout
             state._pending_layout = nil
             if pending then
@@ -2208,6 +2313,13 @@ function M.teardown()
         state.debounce_timer = nil
     end
 
+    -- Cancel a pending restart of an interrupted layout
+    if state.pending_layout_timer then
+        state.pending_layout_timer:stop()
+        state.pending_layout_timer = nil
+    end
+    state._pending_layout = nil
+
     -- Cancel any pending auto-apply timer
     if state.auto_apply_timer then
         state.auto_apply_timer:stop()
@@ -2275,6 +2387,236 @@ function M.status()
     end
 
     return table.concat(report, "\n")
+end
+
+--------------------------------------------------------------------------------
+-- Layout capture
+--------------------------------------------------------------------------------
+
+local CAPTURE_TOLERANCE = 12 -- px per edge for a window to count as filling a tile
+
+--- Frames of every tile in the active profile on its screen: { [name] = rect },
+--- plus the profile and screen (nil when no profile is selected).
+function M.tile_frames()
+    local name = state.current_screen_name
+    local profile = state.config and name and state.config.profiles[name]
+    local screen = state.current_screen or (name and hs.screen.find(name))
+    if not (profile and screen) then return {}, nil, nil end
+    local frames = {}
+    for tileName, spec in pairs(profile.tiles or {}) do
+        local ok, frame = pcall(compute_tile_frame, spec, screen, profile.grid)
+        if ok and frame then frames[tileName] = frame end
+    end
+    return frames, profile, screen
+end
+
+local function frames_match(a, b)
+    return math.abs(a.x - b.x) <= CAPTURE_TOLERANCE and math.abs(a.y - b.y) <= CAPTURE_TOLERANCE
+        and math.abs(a.w - b.w) <= CAPTURE_TOLERANCE and math.abs(a.h - b.h) <= CAPTURE_TOLERANCE
+end
+
+local function round3(v) return math.floor(v * 1000 + 0.5) / 1000 end
+
+-- Reading order for tile names: left-to-right by column, then top-to-bottom.
+local function by_position(frames)
+    return function(a, b)
+        local fa, fb = frames[a], frames[b]
+        if fa.x ~= fb.x then return fa.x < fb.x end
+        if fa.y ~= fb.y then return fa.y < fb.y end
+        return a < b
+    end
+end
+
+-- Next free "cmd + digit" layout hotkey in a profile, as a suggestion.
+local function suggest_hotkey(profile)
+    local used = {}
+    for _, layout in ipairs(profile.layouts or {}) do
+        local hk = layout.hotkey
+        if hk and #(hk.mods or {}) == 1 and hk.mods[1] == "cmd" then used[tostring(hk.key)] = true end
+    end
+    for digit = 1, 9 do
+        if not used[tostring(digit)] then return tostring(digit) end
+    end
+    return "0"
+end
+
+--- Capture the current arrangement on the active profile's screen as a layout.
+--- Returns layout (table), text (ready-to-paste Lua), summary; or nil, error.
+---
+--- An app goes to the tile that any of its windows fills (WindowManager tiles all
+--- of an app's windows together), so a stray window in front of a tiled one doesn't
+--- hide the app's tile. Apps with no window filling a tile (a floating utility, a
+--- stray Finder window) are left out of the layout but listed as commented-out
+--- lines with a proposed fractional tile ("Captured N", numbered in screen order)
+--- to opt in. Fullscreen Spaces come from the Space cache, so nothing hops Spaces;
+--- one that was never scanned is reported as unknown.
+function M.capture_layout()
+    local frames, profile, screen = M.tile_frames()
+    if not screen then return nil, "No screen profile selected" end
+    local screen_frame = screen:frame()
+    local screen_id = screen:id()
+
+    local tile_names_sorted = {}
+    for tile_name in pairs(frames) do tile_names_sorted[#tile_names_sorted + 1] = tile_name end
+    table.sort(tile_names_sorted)
+    local function tile_for(frame)
+        for _, tile_name in ipairs(tile_names_sorted) do
+            if frames_match(frame, frames[tile_name]) then return tile_name end
+        end
+    end
+
+    -- Regular windows on the profile's screen, grouped by app, front to back.
+    local apps, app_order, app_names = {}, {}, {}
+    for _, win in ipairs(hs.window.orderedWindows() or {}) do
+        local ok, info = pcall(function()
+            if not win:isStandard() or win:isMinimized() then return nil end
+            local win_screen = win:screen()
+            if not win_screen or win_screen:id() ~= screen_id then return nil end
+            local app = win:application()
+            local bid = app and app:bundleID()
+            if not bid or bid == "org.hammerspoon.Hammerspoon" then return nil end
+            return { bid = bid, name = app:name(), frame = win:frame() }
+        end)
+        if ok and info then
+            if not apps[info.bid] then
+                apps[info.bid] = {}
+                app_order[#app_order + 1] = info.bid
+                app_names[info.bid] = info.name
+            end
+            table.insert(apps[info.bid], info.frame)
+        end
+    end
+
+    local tiles, unplaced, focus_bid = {}, {}, nil
+    for _, bid in ipairs(app_order) do
+        local tile = nil
+        for _, frame in ipairs(apps[bid]) do
+            tile = tile_for(frame)
+            if tile then break end
+        end
+        if tile then
+            tiles[tile] = tiles[tile] or {}
+            table.insert(tiles[tile], bid)
+            focus_bid = focus_bid or bid -- frontmost app that is part of the layout
+        else
+            unplaced[#unplaced + 1] = { bid = bid, frame = apps[bid][1] } -- its frontmost window
+        end
+    end
+
+    -- Proposed tiles for apps that fill no tile, numbered in screen order.
+    table.sort(unplaced, function(a, b)
+        if a.frame.x ~= b.frame.x then return a.frame.x < b.frame.x end
+        if a.frame.y ~= b.frame.y then return a.frame.y < b.frame.y end
+        return a.bid < b.bid
+    end)
+    local new_tiles = {}
+    for i, entry in ipairs(unplaced) do
+        entry.tile = "Captured " .. i
+        new_tiles[entry.tile] = {
+            xPct = round3((entry.frame.x - screen_frame.x) / screen_frame.w),
+            yPct = round3((entry.frame.y - screen_frame.y) / screen_frame.h),
+            wPct = round3(entry.frame.w / screen_frame.w),
+            hPct = round3(entry.frame.h / screen_frame.h),
+        }
+    end
+
+    local fullscreen, unknown = {}, 0
+    for _, sid in ipairs(hs.spaces.spacesForScreen(screen) or {}) do
+        local ok, kind = pcall(hs.spaces.spaceType, sid)
+        if ok and kind == SPACE_TYPES.FULLSCREEN then
+            local cached = state.model.spaces[sid]
+            local bid = cached and cached.occupantBid
+            fullscreen[#fullscreen + 1] = bid or false
+            if bid then
+                local app = get_app(bid)
+                app_names[bid] = app_names[bid] or (app and app:name()) or bid
+            else
+                unknown = unknown + 1
+            end
+        end
+    end
+
+    local layout = {
+        name = "Captured " .. os.date("%H:%M"),
+        hotkey = { mods = { "cmd" }, key = suggest_hotkey(profile) },
+        focusApp = focus_bid,
+        space_layouts = { [1] = tiles },
+    }
+    for i, bid in ipairs(fullscreen) do
+        if bid then layout.space_layouts[i + 1] = { bid } end
+    end
+
+    -- Render it the way profiles are written in init.lua.
+    local tile_names = {}
+    for tile_name in pairs(tiles) do tile_names[#tile_names + 1] = tile_name end
+    table.sort(tile_names, by_position(frames))
+    local width = 0
+    for _, tile_name in ipairs(tile_names) do width = math.max(width, #string.format("%q", tile_name)) end
+    for _, entry in ipairs(unplaced) do width = math.max(width, #string.format("%q", entry.tile)) end
+
+    local function tile_line(prefix, tile_name, bids, comment)
+        local key = string.format("[%q]", tile_name)
+        local quoted = {}
+        for _, bid in ipairs(bids) do quoted[#quoted + 1] = string.format("%q", bid) end
+        return string.format("%s%s%s = { %s }, -- %s", prefix, key, string.rep(" ", width + 2 - #key),
+            table.concat(quoted, ", "), comment)
+    end
+
+    local out = {
+        string.format("-- Captured by WindowManager on %s from %q.", os.date("%Y-%m-%d %H:%M"), state.current_screen_name),
+        string.format("-- Add to profiles[%q].layouts and pick the hotkey you want.", state.current_screen_name),
+        "{",
+        string.format("    name = %q,", layout.name),
+        string.format("    hotkey = { mods = { \"cmd\" }, key = %q },", layout.hotkey.key),
+    }
+    if focus_bid then
+        out[#out + 1] = string.format("    focusApp = %q, -- %s", focus_bid, app_names[focus_bid] or focus_bid)
+    end
+    out[#out + 1] = "    space_layouts = {"
+    out[#out + 1] = "        [1] = {"
+    for _, tile_name in ipairs(tile_names) do
+        local labels = {}
+        for _, bid in ipairs(tiles[tile_name]) do labels[#labels + 1] = app_names[bid] or bid end
+        out[#out + 1] = tile_line("            ", tile_name, tiles[tile_name], table.concat(labels, ", "))
+    end
+    if #unplaced > 0 then
+        out[#out + 1] = "            -- Not in any tile (floating or stray windows). To keep one, uncomment it"
+        out[#out + 1] = "            -- and add its tile from the end of this snippet:"
+        for _, entry in ipairs(unplaced) do
+            out[#out + 1] = tile_line("            -- ", entry.tile, { entry.bid }, app_names[entry.bid] or entry.bid)
+        end
+    end
+    out[#out + 1] = "        },"
+    for i, bid in ipairs(fullscreen) do
+        if bid then
+            out[#out + 1] = string.format("        [%d] = { %q }, -- %s (fullscreen)", i + 1, bid, app_names[bid] or bid)
+        else
+            out[#out + 1] = string.format("        -- [%d] = { ... }, -- fullscreen Space not scanned yet: apply a layout once, then capture again", i + 1)
+        end
+    end
+    out[#out + 1] = "    },"
+    out[#out + 1] = "},"
+
+    if #unplaced > 0 then
+        out[#out + 1] = ""
+        out[#out + 1] = string.format("-- Tiles for the windows above (add the ones you keep to profiles[%q].tiles):",
+            state.current_screen_name)
+        for _, entry in ipairs(unplaced) do
+            local t = new_tiles[entry.tile]
+            out[#out + 1] = string.format("-- [%q] = { xPct = %s, yPct = %s, wPct = %s, hPct = %s }, -- %s",
+                entry.tile, t.xPct, t.yPct, t.wPct, t.hPct, app_names[entry.bid] or entry.bid)
+        end
+    end
+
+    local placed = 0
+    for _, bids in pairs(tiles) do placed = placed + #bids end
+    return layout, table.concat(out, "\n"), {
+        windows = placed,
+        unplaced = #unplaced,
+        fullscreen = #fullscreen - unknown,
+        unknownFullscreen = unknown,
+        newTiles = new_tiles,
+    }
 end
 
 --------------------------------------------------------------------------------
@@ -2358,9 +2700,60 @@ end
 ---
 --- Notes:
 ---  * This method exists for API consistency but hotkeys are actually defined in the layout configuration
-function obj:bindHotkeys(_mapping)
-    -- Hotkeys are defined in the layout configuration
+function obj:bindHotkeys(mapping)
+    -- Layout hotkeys are defined in the layout configuration; this binds the
+    -- spoon's own actions: capture = { mods, key } runs :captureLayout().
+    if self._captureHotkey then
+        self._captureHotkey:delete()
+        self._captureHotkey = nil
+    end
+    if mapping and mapping.capture then
+        self._captureHotkey = hs.hotkey.bind(mapping.capture[1], mapping.capture[2],
+            function() self:captureLayout() end)
+    end
     return self
+end
+
+--- WindowManager:captureLayout()
+--- Method
+--- Capture the current window arrangement on the active profile's screen as a
+--- layout: copies ready-to-paste Lua to the clipboard, prints it to the console
+--- and shows a short alert.
+---
+--- Returns:
+---  * The captured layout table and its Lua text, or nil and an error message
+---
+--- Notes:
+---  * Each app goes to the tile any of its windows fills; apps with no window in a
+---    tile are listed commented out, each with a proposed fractional tile to opt in
+---  * Fullscreen Spaces come from the Space cache (no Space hopping); one that was
+---    never scanned is marked as such in the text
+function obj:captureLayout()
+    local layout, text, summary = M.capture_layout()
+    if not layout then
+        Logger:error("Capture failed: %s", tostring(text))
+        hs.alert.show("WindowManager: " .. tostring(text), 3)
+        return nil, text
+    end
+    hs.pasteboard.setContents(text)
+    print("[wm] Captured layout (copied to clipboard):\n" .. text)
+    local extras = {}
+    if summary.fullscreen > 0 then extras[#extras + 1] = summary.fullscreen .. " fullscreen" end
+    local skipped = summary.unplaced > 0
+        and string.format(" (%d not in a tile, left commented out)", summary.unplaced) or ""
+    hs.alert.show(string.format("Layout captured: %d app%s%s%s. Copied to clipboard.", summary.windows,
+        summary.windows == 1 and "" or "s", #extras > 0 and (" + " .. table.concat(extras, ", ")) or "", skipped), 2.5)
+    return layout, text
+end
+
+--- WindowManager:tileFrames()
+--- Method
+--- Frames the active profile's tiles get on its screen right now.
+---
+--- Returns:
+---  * A table of tile name -> hs.geometry rect (empty if no profile is selected)
+function obj:tileFrames()
+    return (M.tile_frames())
 end
 
 --- WindowManager:apply_layout(layout)

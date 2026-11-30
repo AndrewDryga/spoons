@@ -151,6 +151,17 @@ function M.new()
     -- Apps and windows
     ----------------------------------------------------------------------------
 
+    -- Space-level visibility (ignores minimized/hidden): is the window's Space the
+    -- active one on its screen?
+    function world.isOnActiveSpace(w)
+        if w.space == nil then return true end
+        for uuid, active in pairs(world.activeSpace) do
+            if active == w.space then return true end
+            local _ = uuid
+        end
+        return false
+    end
+
     local function isOnScreen(w)
         if w.dead or w.minimized or w.inactiveTab or w.app.hidden then return false end
         if w.space == nil then return true end
@@ -173,7 +184,10 @@ function M.new()
         function app:allWindows()
             local out = {}
             for _, w in ipairs(self.wins) do
-                if not w.dead and not w.inactiveTab then out[#out + 1] = w end
+                if not w.dead and not w.inactiveTab
+                    and (not world.axActiveSpacesOnly or world.isOnActiveSpace(w)) then
+                    out[#out + 1] = w
+                end
             end
             return out
         end
@@ -188,7 +202,13 @@ function M.new()
         end
         function app:mainWindow() return self:focusedWindow() or self:allWindows()[1] end
         function app:selectMenuItem(path)
-            self.menuSelections[#self.menuSelections + 1] = table.concat(path, " > ")
+            local item = table.concat(path, " > ")
+            self.menuSelections[#self.menuSelections + 1] = item
+            if item == "View > Exit Full Screen" then
+                for _, w in ipairs(self.wins) do
+                    if w.fullscreen and world.isOnActiveSpace(w) then w:setFullScreen(false) end
+                end
+            end
             return true
         end
         function app:activate() world.frontApp = self; return true end
@@ -220,16 +240,62 @@ function M.new()
         function w:isStandard() ax(self, "isStandard"); return self.subroleValue == "AXStandardWindow" end
         function w:isMinimized() ax(self, "isMinimized"); return self.minimized end
         function w:isVisible() ax(self, "isVisible"); return not self.minimized and not self.app.hidden end
-        function w:isFullScreen() ax(self, "isFullScreen"); return false end
         function w:screen() ax(self, "screen"); return screenForFrame(self._frame) end
         function w:focus()
             ax(self, "focus")
             self.focusCount = self.focusCount + 1
             world.focused = self
+            world.mru = world.mru or {}
+            for i, other in ipairs(world.mru) do if other == self then table.remove(world.mru, i) break end end
+            table.insert(world.mru, 1, self)
             world.frontApp = self.app
             return self
         end
         function w:raise() ax(self, "raise"); self.raiseCount = self.raiseCount + 1; return self end
+        function w:setFrame(f) ax(self, "setFrame"); self._frame = copyRect(f); return self end
+        function w:moveToScreen() return self end
+        function w:unminimize() self.minimized = false; return self end
+        function w:isFullScreen() ax(self, "isFullScreen"); return self.fullscreen == true end
+        -- Fullscreen enter/exit animate (world.fullscreenAnimation s), then a
+        -- fullscreen Space is created/removed and becomes/leaves the active one.
+        -- With world.strictFullscreenFocus, entering fullscreen is ignored unless the
+        -- window is frontmost (the macOS flakiness the layout code guards against).
+        function w:setFullScreen(on)
+            ax(self, "setFullScreen")
+            if on and world.strictFullscreenFocus and world.focused ~= self then
+                world.ignoredFullscreen = (world.ignoredFullscreen or 0) + 1
+                return self
+            end
+            world.fullscreenRequests = (world.fullscreenRequests or 0) + 1
+            local win = self
+            hs.timer.doAfter(world.fullscreenAnimation or 0.5, function()
+                local screen = screenForFrame(win._frame)
+                local uuid = screen._uuid
+                local spaces = world.spacesByScreen[uuid]
+                if on and not win.fullscreen then
+                    world.nextSpace = (world.nextSpace or 900) + 1
+                    local sid = world.nextSpace
+                    -- like macOS: the new fullscreen Space goes right after the Space
+                    -- the window came from, not at the end
+                    local from = win.space or spaces[1]
+                    local at = #spaces + 1
+                    for i, s in ipairs(spaces) do if s == from then at = i + 1 break end end
+                    table.insert(spaces, at, sid)
+                    world.spaceTypes = world.spaceTypes or {}
+                    world.spaceTypes[sid] = "fullscreen"
+                    win.prevSpace, win.space, win.fullscreen = win.space or spaces[1], sid, true
+                    world.activeSpace[uuid] = sid
+                    world.focused = win
+                elseif not on and win.fullscreen then
+                    for i, sid in ipairs(spaces) do if sid == win.space then table.remove(spaces, i) break end end
+                    world.spaceTypes[win.space] = nil
+                    win.space, win.fullscreen = win.prevSpace or spaces[1], false
+                    world.activeSpace[uuid] = win.space
+                    world.focused = win
+                end
+            end)
+            return self
+        end
         w.app.wins[#w.app.wins + 1] = w
         table.insert(self.windows, 1, w) -- newest is frontmost
         return w
@@ -301,9 +367,11 @@ function M.new()
         return l
     end
 
+    world.watchers = {}
     local function stubWatcher()
         return { new = function(fn)
             local w = { fn = fn, isRunning = false }
+            world.watchers[#world.watchers + 1] = w
             function w:start() self.isRunning = true; return self end
             function w:stop() self.isRunning = false; return self end
             return w
@@ -318,7 +386,10 @@ function M.new()
         return world.interfaceStyle or "Dark"
     end }
     hs.accessibilityState = function() return true end
-    hs.alert = { show = function(msg) world.alerts[#world.alerts + 1] = msg end }
+    hs.alert = {
+        show = function(msg) world.alerts[#world.alerts + 1] = msg; return "alert-" .. #world.alerts end,
+        closeSpecific = function() end,
+    }
     hs.execute = function(cmd) world.lastExecute = cmd; return world.executeResult, true end
     hs.geometry = { rect = function(x, y, w, h) return { x = x, y = y, w = w, h = h } end }
     hs.keycodes = { map = {} }
@@ -336,7 +407,12 @@ function M.new()
     hs.drawing = {
         getTextDrawingSize = function(text, style)
             world.textMeasures = world.textMeasures + 1
-            local size = (type(style) == "table" and (style.size or (type(style.font) == "table" and style.font.size))) or 14
+            -- As strict as Hammerspoon: `font` must be a font NAME (string), with
+            -- `size` alongside it ("hs.canvas:textFont must be a string").
+            if type(style) == "table" and style.font ~= nil and type(style.font) ~= "string" then
+                error("hs.canvas:textFont must be a string", 2)
+            end
+            local size = (type(style) == "table" and style.size) or 14
             local chars = utf8.len(text)
             if not chars then
                 world.invalidUtf8 = (world.invalidUtf8 or 0) + 1
@@ -353,7 +429,13 @@ function M.new()
             local c = { _frame = copyRect(frame), elements = {}, visible = false, deleted = false }
             function c:level(l) if l then self._level = l end; return self end
             function c:alpha(a) if a then self._alpha = a end; return self end
-            function c:show() self.visible = true; return self end
+            function c:show() self.visible = true; self.showCount = (self.showCount or 0) + 1; return self end
+            function c:elementCount() return #self.elements end
+            function c:elementAttribute(index, key, value)
+                if value == nil then return self.elements[index][key] end
+                self.elements[index][key] = value
+                return self
+            end
             function c:hide() self.visible = false; return self end
             function c:delete() self.deleted = true; self.visible = false end
             c._alpha = 1.0
@@ -416,6 +498,16 @@ function M.new()
             return out
         end,
         frontmostWindow = function() return world.focused end,
+        orderedWindows = function()
+            local out = {}
+            for _, w in ipairs(world.windows) do if isOnScreen(w) then out[#out + 1] = w end end
+            if world.focused then -- the focused window is frontmost
+                for i, w in ipairs(out) do
+                    if w == world.focused then table.remove(out, i); table.insert(out, 1, w); break end
+                end
+            end
+            return out
+        end,
         focusedWindow = function() return world.focused end,
         allWindows = function()
             local out = {}
@@ -451,7 +543,29 @@ function M.new()
             world.gotoCalls = (world.gotoCalls or 0) + 1
             for uuid, spaces in pairs(world.spacesByScreen) do
                 for _, s in ipairs(spaces) do
-                    if s == sid then world.activeSpace[uuid] = sid; return true end
+                    if s == sid then
+                        world.activeSpace[uuid] = sid
+                        -- macOS puts its own most-recently-used window on that Space in
+                        -- front a moment after the switch, possibly over ours.
+                        -- The window is chosen at switch time (its most recently used
+                        -- window there), so a focus we set in between can be overridden.
+                        if world.macosRefocusDelay then
+                            local target
+                            for _, w in ipairs(world.mru or {}) do
+                                if w.space == sid and w ~= world.focused then target = w break end
+                            end
+                            if target then
+                                hs.timer.doAfter(world.macosRefocusDelay, function()
+                                    if world.activeSpace[uuid] ~= sid then return end
+                                    if world.focused ~= target then
+                                        world.macosRefocuses = (world.macosRefocuses or 0) + 1
+                                    end
+                                    world.focused = target
+                                end)
+                            end
+                        end
+                        return true
+                    end
                 end
             end
             error("no such space " .. tostring(sid))
@@ -461,10 +575,19 @@ function M.new()
             local screen = screenForFrame(w._frame)
             return { screen and world.activeSpace[screen._uuid] }
         end,
-        spaceType = function() return "user" end,
+        spaceType = function(sid) return (world.spaceTypes and world.spaceTypes[sid]) or "user" end,
         moveWindowToSpace = function(w, sid) w.space = sid; return true end,
-        windowsForSpace = function() return {} end,
-        spaceDisplay = function() return world.screens[1] and world.screens[1]._uuid end,
+        windowsForSpace = function(sid)
+            local ids = {}
+            for _, w in ipairs(world.windows) do if w.space == sid then ids[#ids + 1] = w._id end end
+            return ids
+        end,
+        spaceDisplay = function(sid)
+            for uuid, spaces in pairs(world.spacesByScreen) do
+                for _, s in ipairs(spaces) do if s == sid then return uuid end end
+            end
+            return world.screens[1] and world.screens[1]._uuid
+        end,
         watcher = stubWatcher(),
     }
 
@@ -506,6 +629,16 @@ function M.new()
     }
 
     hs.task = { new = function() return { start = function(self) return self end } end }
+
+    hs.pasteboard = { setContents = function(text) world.clipboard = text; return true end }
+    hs.console = { clearConsole = function() end }
+    -- Load spoons the way Hammerspoon does, so init.lua itself can run under the mock.
+    _G.spoon = {}
+    hs.loadSpoon = function(name)
+        _G.spoon[name] = dofile((ROOT or ".") .. "/Spoons/" .. name .. ".spoon/init.lua")
+        return _G.spoon[name]
+    end
+    package.preload["hs.ipc"] = function() return {} end
 
     hs.spoons = {
         bindHotkeysToSpec = function(spec, mapping)

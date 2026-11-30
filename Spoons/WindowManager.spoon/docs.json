@@ -13,7 +13,9 @@
         "doc": "Initialize the WindowManager spoon\n\nParameters:\n * None\n\nReturns:\n * The WindowManager object",
         "name": "init",
         "parameters": [],
-        "returns": ["The WindowManager object"],
+        "returns": [
+          "The WindowManager object"
+        ],
         "signature": "WindowManager:init()",
         "stripped_doc": "",
         "type": "Method"
@@ -23,8 +25,12 @@
         "desc": "Configure the WindowManager with profiles and layouts",
         "doc": "Configure the WindowManager with profiles and layouts\n\nParameters:\n * config - A table containing configuration:\n   * debug - boolean, enable debug logging (default: false)\n   * notifications - boolean, enable notifications (default: true)\n   * profiles - table of screen name to profile mappings, where each profile contains:\n     * tiles - table of tile definitions, each tile having:\n       * anchor - string, position anchor like \"topleft\", \"center\", \"bottomright\" etc.\n       * w, h - numbers, absolute width and height in pixels\n       * OR wPct, hPct - numbers, percentage of screen (0.0 to 1.0)\n     * layouts - array of layout definitions, each containing:\n       * name - string, layout name\n       * hotkey - table with 'mods' array and 'key' string for hotkey binding\n       * space_layouts - table with numeric indices representing spaces:\n         * [1] - table of tileName to bundle ID(s) mappings for tiling\n         * [2+] - arrays of bundle IDs for fullscreen spaces\n       * focusApp - optional string, bundle ID of app to focus after layout\n\nReturns:\n * The WindowManager object\n\nNotes:\n * Screen names must match exactly as reported by macOS (e.g., \"Built-in Retina Display\")\n * Bundle identifiers can be found using: osascript -e 'id of app \"AppName\"'\n * Space 1 is always used for tiling, spaces 2+ for fullscreen apps",
         "name": "configure",
-        "parameters": [" * config - A table containing configuration"],
-        "returns": ["The WindowManager object"],
+        "parameters": [
+          " * config - A table containing configuration"
+        ],
+        "returns": [
+          "The WindowManager object"
+        ],
         "signature": "WindowManager:configure(config)",
         "stripped_doc": "",
         "type": "Method"
@@ -35,7 +41,9 @@
         "doc": "Start the WindowManager\n\nParameters:\n * None\n\nReturns:\n * The WindowManager object\n\nNotes:\n * Must be called after configure() to begin monitoring screens and binding hotkeys\n * Automatically detects screen changes and switches profiles\n * Enables space caching for improved performance",
         "name": "start",
         "parameters": [],
-        "returns": ["The WindowManager object"],
+        "returns": [
+          "The WindowManager object"
+        ],
         "signature": "WindowManager:start()",
         "stripped_doc": "",
         "type": "Method"
@@ -46,18 +54,24 @@
         "doc": "Stop the WindowManager\n\nParameters:\n * None\n\nReturns:\n * The WindowManager object\n\nNotes:\n * Stops all screen and space monitoring\n * Unbinds all hotkeys\n * Cleans up any active operations",
         "name": "stop",
         "parameters": [],
-        "returns": ["The WindowManager object"],
+        "returns": [
+          "The WindowManager object"
+        ],
         "signature": "WindowManager:stop()",
         "stripped_doc": "",
         "type": "Method"
       },
       {
         "def": "WindowManager:bindHotkeys(mapping)",
-        "desc": "Bind hotkeys for WindowManager",
-        "doc": "Bind hotkeys for WindowManager\n\nParameters:\n * mapping - A table with hotkey mappings (currently unused)\n\nReturns:\n * The WindowManager object\n\nNotes:\n * This method exists for API consistency\n * Hotkeys are actually defined in the layout configuration within each profile\n * Each layout can have its own hotkey binding",
+        "desc": "Bind the spoon's own hotkeys (layout hotkeys live in the layout configuration)",
+        "doc": "Bind the spoon's own hotkeys. Layout hotkeys are defined in the layout configuration.\n\nParameters:\n * mapping - A table with optional keys:\n   * capture - { mods, key } to run :captureLayout()\n\nReturns:\n * The WindowManager object",
         "name": "bindHotkeys",
-        "parameters": [" * mapping - A table with hotkey mappings"],
-        "returns": ["The WindowManager object"],
+        "parameters": [
+          " * mapping - A table with hotkey mappings"
+        ],
+        "returns": [
+          "The WindowManager object"
+        ],
         "signature": "WindowManager:bindHotkeys(mapping)",
         "stripped_doc": "",
         "type": "Method"
@@ -67,8 +81,12 @@
         "desc": "Apply a specific layout",
         "doc": "Apply a specific layout\n\nParameters:\n * layout - A layout table with space_layouts specification:\n   * name - string, layout name (optional)\n   * space_layouts - table with numeric indices:\n     * [1] - tile mappings\n     * [2+] - fullscreen app lists\n   * focusApp - optional string, bundle ID to focus\n\nReturns:\n * The WindowManager object\n\nNotes:\n * Can be called programmatically to apply a layout without using hotkeys\n * Will launch apps if they're not running\n * Cancels any currently running layout application\n * Normalizes existing fullscreen spaces before applying new layout",
         "name": "apply_layout",
-        "parameters": [" * layout - A layout table"],
-        "returns": ["The WindowManager object"],
+        "parameters": [
+          " * layout - A layout table"
+        ],
+        "returns": [
+          "The WindowManager object"
+        ],
         "signature": "WindowManager:apply_layout(layout)",
         "stripped_doc": "",
         "type": "Method"
@@ -79,8 +97,32 @@
         "doc": "Get the current status of the WindowManager\n\nParameters:\n * None\n\nReturns:\n * A string describing the current status including:\n   * Current screen name\n   * Whether a layout is being applied\n   * Number of active hotkeys\n   * Screen and space watcher status\n   * Number of active operations\n   * Space cache details",
         "name": "status",
         "parameters": [],
-        "returns": ["A string describing the current status"],
+        "returns": [
+          "A string describing the current status"
+        ],
         "signature": "WindowManager:status()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "WindowManager:captureLayout()",
+        "desc": "Capture the current window arrangement as a layout",
+        "doc": "Capture the current window arrangement on the active profile's screen as a layout: copies ready-to-paste Lua to the clipboard, prints it to the console and shows a short alert.\n\nReturns:\n * The captured layout table and its Lua text, or nil and an error message\n\nNotes:\n * Each app goes to the tile any of its windows fills; apps with no window in a tile are listed commented out, each with a proposed fractional tile to opt in\n * Fullscreen Spaces come from the Space cache (no Space hopping)",
+        "name": "captureLayout",
+        "parameters": [],
+        "returns": [],
+        "signature": "WindowManager:captureLayout()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "WindowManager:tileFrames()",
+        "desc": "Frames the active profile's tiles get on its screen right now",
+        "doc": "Frames the active profile's tiles get on its screen right now.\n\nReturns:\n * A table of tile name -> hs.geometry rect (empty if no profile is selected)",
+        "name": "tileFrames",
+        "parameters": [],
+        "returns": [],
+        "signature": "WindowManager:tileFrames()",
         "stripped_doc": "",
         "type": "Method"
       }
@@ -95,7 +137,9 @@
         "doc": "Initialize the WindowManager spoon\n\nParameters:\n * None\n\nReturns:\n * The WindowManager object",
         "name": "init",
         "parameters": [],
-        "returns": ["The WindowManager object"],
+        "returns": [
+          "The WindowManager object"
+        ],
         "signature": "WindowManager:init()",
         "stripped_doc": "",
         "type": "Method"
@@ -105,8 +149,12 @@
         "desc": "Configure the WindowManager with profiles and layouts",
         "doc": "Configure the WindowManager with profiles and layouts\n\nParameters:\n * config - A table containing configuration:\n   * debug - boolean, enable debug logging (default: false)\n   * notifications - boolean, enable notifications (default: true)\n   * profiles - table of screen name to profile mappings, where each profile contains:\n     * tiles - table of tile definitions, each tile having:\n       * anchor - string, position anchor like \"topleft\", \"center\", \"bottomright\" etc.\n       * w, h - numbers, absolute width and height in pixels\n       * OR wPct, hPct - numbers, percentage of screen (0.0 to 1.0)\n     * layouts - array of layout definitions, each containing:\n       * name - string, layout name\n       * hotkey - table with 'mods' array and 'key' string for hotkey binding\n       * space_layouts - table with numeric indices representing spaces:\n         * [1] - table of tileName to bundle ID(s) mappings for tiling\n         * [2+] - arrays of bundle IDs for fullscreen spaces\n       * focusApp - optional string, bundle ID of app to focus after layout\n\nReturns:\n * The WindowManager object\n\nNotes:\n * Screen names must match exactly as reported by macOS (e.g., \"Built-in Retina Display\")\n * Bundle identifiers can be found using: osascript -e 'id of app \"AppName\"'\n * Space 1 is always used for tiling, spaces 2+ for fullscreen apps",
         "name": "configure",
-        "parameters": [" * config - A table containing configuration"],
-        "returns": ["The WindowManager object"],
+        "parameters": [
+          " * config - A table containing configuration"
+        ],
+        "returns": [
+          "The WindowManager object"
+        ],
         "signature": "WindowManager:configure(config)",
         "stripped_doc": "",
         "type": "Method"
@@ -117,7 +165,9 @@
         "doc": "Start the WindowManager\n\nParameters:\n * None\n\nReturns:\n * The WindowManager object\n\nNotes:\n * Must be called after configure() to begin monitoring screens and binding hotkeys\n * Automatically detects screen changes and switches profiles\n * Enables space caching for improved performance",
         "name": "start",
         "parameters": [],
-        "returns": ["The WindowManager object"],
+        "returns": [
+          "The WindowManager object"
+        ],
         "signature": "WindowManager:start()",
         "stripped_doc": "",
         "type": "Method"
@@ -128,18 +178,24 @@
         "doc": "Stop the WindowManager\n\nParameters:\n * None\n\nReturns:\n * The WindowManager object\n\nNotes:\n * Stops all screen and space monitoring\n * Unbinds all hotkeys\n * Cleans up any active operations",
         "name": "stop",
         "parameters": [],
-        "returns": ["The WindowManager object"],
+        "returns": [
+          "The WindowManager object"
+        ],
         "signature": "WindowManager:stop()",
         "stripped_doc": "",
         "type": "Method"
       },
       {
         "def": "WindowManager:bindHotkeys(mapping)",
-        "desc": "Bind hotkeys for WindowManager",
-        "doc": "Bind hotkeys for WindowManager\n\nParameters:\n * mapping - A table with hotkey mappings (currently unused)\n\nReturns:\n * The WindowManager object\n\nNotes:\n * This method exists for API consistency\n * Hotkeys are actually defined in the layout configuration within each profile\n * Each layout can have its own hotkey binding",
+        "desc": "Bind the spoon's own hotkeys (layout hotkeys live in the layout configuration)",
+        "doc": "Bind the spoon's own hotkeys. Layout hotkeys are defined in the layout configuration.\n\nParameters:\n * mapping - A table with optional keys:\n   * capture - { mods, key } to run :captureLayout()\n\nReturns:\n * The WindowManager object",
         "name": "bindHotkeys",
-        "parameters": [" * mapping - A table with hotkey mappings"],
-        "returns": ["The WindowManager object"],
+        "parameters": [
+          " * mapping - A table with hotkey mappings"
+        ],
+        "returns": [
+          "The WindowManager object"
+        ],
         "signature": "WindowManager:bindHotkeys(mapping)",
         "stripped_doc": "",
         "type": "Method"
@@ -149,8 +205,12 @@
         "desc": "Apply a specific layout",
         "doc": "Apply a specific layout\n\nParameters:\n * layout - A layout table with space_layouts specification:\n   * name - string, layout name (optional)\n   * space_layouts - table with numeric indices:\n     * [1] - tile mappings\n     * [2+] - fullscreen app lists\n   * focusApp - optional string, bundle ID to focus\n\nReturns:\n * The WindowManager object\n\nNotes:\n * Can be called programmatically to apply a layout without using hotkeys\n * Will launch apps if they're not running\n * Cancels any currently running layout application\n * Normalizes existing fullscreen spaces before applying new layout",
         "name": "apply_layout",
-        "parameters": [" * layout - A layout table"],
-        "returns": ["The WindowManager object"],
+        "parameters": [
+          " * layout - A layout table"
+        ],
+        "returns": [
+          "The WindowManager object"
+        ],
         "signature": "WindowManager:apply_layout(layout)",
         "stripped_doc": "",
         "type": "Method"
@@ -161,8 +221,32 @@
         "doc": "Get the current status of the WindowManager\n\nParameters:\n * None\n\nReturns:\n * A string describing the current status including:\n   * Current screen name\n   * Whether a layout is being applied\n   * Number of active hotkeys\n   * Screen and space watcher status\n   * Number of active operations\n   * Space cache details",
         "name": "status",
         "parameters": [],
-        "returns": ["A string describing the current status"],
+        "returns": [
+          "A string describing the current status"
+        ],
         "signature": "WindowManager:status()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "WindowManager:captureLayout()",
+        "desc": "Capture the current window arrangement as a layout",
+        "doc": "Capture the current window arrangement on the active profile's screen as a layout: copies ready-to-paste Lua to the clipboard, prints it to the console and shows a short alert.\n\nReturns:\n * The captured layout table and its Lua text, or nil and an error message\n\nNotes:\n * Each app goes to the tile any of its windows fills; apps with no window in a tile are listed commented out, each with a proposed fractional tile to opt in\n * Fullscreen Spaces come from the Space cache (no Space hopping)",
+        "name": "captureLayout",
+        "parameters": [],
+        "returns": [],
+        "signature": "WindowManager:captureLayout()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "WindowManager:tileFrames()",
+        "desc": "Frames the active profile's tiles get on its screen right now",
+        "doc": "Frames the active profile's tiles get on its screen right now.\n\nReturns:\n * A table of tile name -> hs.geometry rect (empty if no profile is selected)",
+        "name": "tileFrames",
+        "parameters": [],
+        "returns": [],
+        "signature": "WindowManager:tileFrames()",
         "stripped_doc": "",
         "type": "Method"
       }

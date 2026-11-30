@@ -123,3 +123,44 @@ describe("ShowKeyPresses", function()
         eq(running, 1)
     end)
 end)
+
+describe("ShowKeyPresses hotkey toggle", function()
+    local function bare()
+        local world = mock.new()
+        world:addScreen{ name = "Main", frame = { x = 0, y = 0, w = 1600, h = 1000 } }
+        local app = world:addApp{ name = "Zed" }
+        world.focused = world:addWindow{ app = app, title = "w", frame = { x = 0, y = 30, w = 800, h = 600 } }
+        local spoon = loadSpoon("ShowKeyPresses")
+        spoon:configure({ maxPills = 2 }):bindHotkeys({ toggle = { { "ctrl", "alt", "cmd" }, "k" } })
+        return world, spoon
+    end
+
+    it("configure() doesn't start the overlay", function()
+        local world, spoon = bare()
+        falsy(spoon:isRunning())
+        eq(#world.taps, 0)
+        eq(spoon.cfg.maxPills, 2)
+    end)
+
+    it("the hotkey turns it on and off, with an alert each time", function()
+        local world, spoon = bare()
+        world:press("k")
+        truthy(spoon:isRunning())
+        eq(world.alerts[#world.alerts], "Key overlay on")
+        world:key{ key = "a" }
+        eq(#world:liveCanvases(), 1)
+        world:press("k")
+        falsy(spoon:isRunning())
+        eq(world.alerts[#world.alerts], "Key overlay off")
+        eq(#world:liveCanvases(), 0)
+        eq(world:runningTimers(), 0)
+    end)
+
+    it("rebinding replaces the old hotkey", function()
+        local world, spoon = bare()
+        spoon:bindHotkeys({ toggle = { { "ctrl" }, "j" } })
+        local live = 0
+        for _, hk in ipairs(world.hotkeys) do if not hk.deleted then live = live + 1 end end
+        eq(live, 1)
+    end)
+end)

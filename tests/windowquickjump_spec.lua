@@ -23,31 +23,49 @@ local function setup(opts)
     return world, spoon, wins, screen
 end
 
--- "LABEL=title" for each live badge, in draw order.
+-- Badges drawn into the per-display overlay canvases, in label order. Each is
+-- { pill, key, label, title, ring, canvas, <part>Index }, from element ids "badge<n>.<part>".
+local function badgeList(world)
+    local list = {}
+    for _, c in ipairs(world:liveCanvases()) do
+        for index, e in ipairs(c.elements) do
+            local n, part = (e.id or ""):match("^badge(%d+)%.(%a+)$")
+            if n then
+                n = tonumber(n)
+                list[n] = list[n] or { canvas = c }
+                list[n][part] = e
+                list[n][part .. "Index"] = index
+            end
+        end
+    end
+    return list
+end
+
+local function countBadges(world) return #badgeList(world) end
+
+-- "LABEL=title" for each badge, in label order.
 local function badges(world)
     local out = {}
-    for _, c in ipairs(world:liveCanvases()) do
-        out[#out + 1] = c.elements[3].text .. "=" .. c.elements[4].text
-    end
+    for _, b in ipairs(badgeList(world)) do out[#out + 1] = b.label.text .. "=" .. b.title.text end
     return table.concat(out, " | ")
 end
 
 local function chips(world)
     local out = {}
-    for _, c in ipairs(world:liveCanvases()) do out[#out + 1] = c.elements[3].text end
+    for _, b in ipairs(badgeList(world)) do out[#out + 1] = b.label.text end
     return table.concat(out, " ")
 end
 
--- The badge itself, in screen coordinates (canvases add a margin for the shadow).
-local function badgeRect(canvas)
-    local pill = canvas.elements[1].frame
-    return { x = canvas._frame.x + pill.x, y = canvas._frame.y + pill.y, w = pill.w, h = pill.h }
+-- A badge's frame in screen coordinates.
+local function badgeRect(b)
+    local pill = b.pill.frame
+    return { x = b.canvas._frame.x + pill.x, y = b.canvas._frame.y + pill.y, w = pill.w, h = pill.h }
 end
 
 local function dimmed(world)
     local out = {}
-    for _, c in ipairs(world:liveCanvases()) do
-        if c._alpha < 1 then out[#out + 1] = c.elements[3].text end
+    for _, b in ipairs(badgeList(world)) do
+        if b.label.textColor.alpha < 0.5 then out[#out + 1] = b.label.text end
     end
     return table.concat(out, " ")
 end
@@ -80,31 +98,30 @@ describe("WindowQuickJump labels", function()
     it("caps the number of labels at maxWindows", function()
         local world = setup({ windows = 6, config = { maxWindows = 3 } })
         world:press("f20")
-        eq(#world:liveCanvases(), 3)
+        eq(countBadges(world), 3)
     end)
 
     it("highlights the focused window's badge", function()
         local world = setup()
         world:press("f20")
-        local canvases = world:liveCanvases()
-        eq(canvases[1].elements[1].fillColor.blue, 1.0, "focused pill is blue")
-        truthy(canvases[2].elements[1].fillColor.blue < 0.2, "other pills are dark")
+        local list = badgeList(world)
+        eq(list[1].pill.fillColor.blue, 1.0, "focused pill is blue")
+        truthy(list[2].pill.fillColor.blue < 0.2, "other pills are dark")
     end)
 
-    -- Elements: [1] pill, [2] label chip, [3] label, [4] title, [5] outline.
-    local function outline(canvas) return canvas.elements[5] end
+    local function outline(b) return b.ring end
 
     it("outlines the whole badge, keycap included, drawn on top", function()
         local world = setup()
         world:press("f20")
-        local canvas = world:liveCanvases()[2]
-        local pill, o = canvas.elements[1].frame, outline(canvas)
+        local b = badgeList(world)[2]
+        local pill, o = b.pill.frame, outline(b)
         eq(o.action, "stroke")
         eq(o.strokeWidth, 1)
         eq(o.frame.x, pill.x + 0.5, "hugs the pill's left edge (inset by half the stroke)")
         eq(o.frame.w, pill.w - 1, "spans the full badge width")
-        eq(o.roundedRectRadii.xRadius, canvas.elements[1].roundedRectRadii.xRadius - 0.5, "concentric with the pill")
-        eq(#canvas.elements, 5, "outline is the last element, so nothing covers it")
+        eq(o.roundedRectRadii.xRadius, b.pill.roundedRectRadii.xRadius - 0.5, "concentric with the pill")
+        eq(b.ringIndex, b.pillIndex + 4, "outline is the badge's last element, so nothing covers it")
     end)
 
     it("uses the lime accent outline in dark mode and in light mode", function()
@@ -118,9 +135,9 @@ describe("WindowQuickJump labels", function()
             world:addWindow{ app = b, title = "b", frame = { x = 400, y = 30, w = 300, h = 300 } }
             loadSpoon("WindowQuickJump"):bindHotkeys({ toggle = { {}, "f20" } }):start()
             world:press("f20")
-            local c = world:liveCanvases()
+            local c = badgeList(world)
             eq(outline(c[2]).strokeColor.green, 0.941, style .. ": lime outline")
-            eq(c[2].elements[2].fillGradientColors[2].green, 0.941, style .. ": lime keycap")
+            eq(c[2].key.fillGradientColors[2].green, 0.941, style .. ": lime keycap")
             eq(outline(c[1]).strokeColor.blue, 0.75, style .. ": focused badge outline is deep blue")
         end
     end)
@@ -128,7 +145,7 @@ describe("WindowQuickJump labels", function()
     it("draws no outline when badgeBorderWidth is 0", function()
         local world = setup({ config = { badgeBorderWidth = 0 } })
         world:press("f20")
-        eq(#world:liveCanvases()[1].elements, 4)
+        eq(badgeList(world)[1].ring, nil)
     end)
 
     it("keeps badges for stacked windows from overlapping", function()
@@ -140,7 +157,7 @@ describe("WindowQuickJump labels", function()
         end
         loadSpoon("WindowQuickJump"):bindHotkeys({ toggle = { {}, "f20" } }):start()
         world:press("f20")
-        local c = world:liveCanvases()
+        local c = badgeList(world)
         eq(#c, 3)
         for i = 2, 3 do
             local a, b = badgeRect(c[i - 1]), badgeRect(c[i])
@@ -152,7 +169,7 @@ describe("WindowQuickJump labels", function()
         local title = string.rep("Увійти або створити обліковий запис ", 6)
         local world = setup({ windows = 1, title = title })
         world:press("f20")
-        local shown = world:liveCanvases()[1].elements[4].text
+        local shown = badgeList(world)[1].title.text
         truthy(utf8.len(shown), "truncated title is not valid UTF-8: " .. shown)
         truthy(#shown < #title, "title was not truncated")
         eq(shown:sub(-3), "…")
@@ -164,8 +181,7 @@ describe("WindowQuickJump badge geometry", function()
     local function first(opts)
         local world = setup(opts)
         world:press("f20")
-        local e = world:liveCanvases()[1].elements
-        return { pill = e[1], key = e[2], label = e[3], title = e[4] }, world
+        return badgeList(world)[1], world
     end
 
     it("draws a square keycap inset evenly, with corners concentric to the pill", function()
@@ -180,9 +196,9 @@ describe("WindowQuickJump badge geometry", function()
     it("gives every single-letter label the same square keycap, even wide glyphs", function()
         local world = setup({ windows = 5 })
         world:press("f20")
-        for _, c in ipairs(world:liveCanvases()) do
-            local k = c.elements[2].frame
-            eq(k.w, 24, c.elements[3].text .. " keycap width"); eq(k.h, 24)
+        for _, b in ipairs(badgeList(world)) do
+            local k = b.key.frame
+            eq(k.w, 24, b.label.text .. " keycap width"); eq(k.h, 24)
         end
     end)
 
@@ -212,8 +228,8 @@ describe("WindowQuickJump badge geometry", function()
         world:addWindow{ app = app, title = "w", frame = { x = 0, y = 30, w = 300, h = 300 } }
         loadSpoon("WindowQuickJump"):bindHotkeys({ toggle = { {}, "f20" } }):start()
         world:press("f20")
-        local e = world:liveCanvases()[1].elements
-        local baseline = e[3].frame.y + 15 * 0.9668 - e[1].frame.y
+        local b = badgeList(world)[1]
+        local baseline = b.label.frame.y + 15 * 0.9668 - b.pill.frame.y
         truthy(math.abs(baseline - math.floor(baseline + 0.5)) < 1e-6, "baseline on whole points: " .. baseline)
     end)
 
@@ -228,26 +244,56 @@ describe("WindowQuickJump badge geometry", function()
         end
         world:press("f20")
         local widths = {}
-        for _, c in ipairs(world:liveCanvases()) do
-            local text = c.elements[3].text
-            widths[#text] = widths[#text] or c.elements[2].frame.w
-            eq(c.elements[2].frame.w, widths[#text], text .. " keycap width")
+        for _, b in ipairs(badgeList(world)) do
+            local text = b.label.text
+            widths[#text] = widths[#text] or b.key.frame.w
+            eq(b.key.frame.w, widths[#text], text .. " keycap width")
         end
     end)
 
     it("widens the keycap for two-letter labels, keeping the same height", function()
         local world = setup({ windows = 12 })
         world:press("f20")
-        local c = world:liveCanvases()
-        local single, double = c[1].elements[2].frame, c[12].elements[2].frame
+        local c = badgeList(world)
+        local single, double = c[1].key.frame, c[12].key.frame
         eq(double.h, single.h)
         truthy(double.w > single.w, "two-letter keycap is wider")
     end)
 
-    it("gives the canvas room for the shadow", function()
-        local b = first()
-        truthy(b.pill.withShadow)
-        truthy(b.pill.frame.x >= 6 and b.pill.frame.y >= 6, "shadow margin")
+    it("draws all of a display's badges into one canvas, shown once", function()
+        local b, world = first()
+        truthy(b.pill.withShadow, "badges keep their shadow")
+        local canvases = world:liveCanvases()
+        eq(#canvases, 1, "one canvas for the display")
+        eq(countBadges(world), 4)
+        eq(canvases[1].showCount, 1, "shown once")
+        eq(canvases[1]._frame.w, SCREEN.w); eq(canvases[1]._frame.h, SCREEN.h)
+    end)
+
+    it("uses one canvas per display", function()
+        local world = mock.new()
+        world:addScreen{ name = "Main", frame = SCREEN }
+        world:addScreen{ name = "Laptop", frame = LAPTOP }
+        local a, b = world:addApp{ name = "A" }, world:addApp{ name = "B" }
+        world.focused = world:addWindow{ app = a, title = "a", frame = { x = 0, y = 30, w = 300, h = 300 } }
+        world:addWindow{ app = b, title = "b", frame = { x = 3900, y = 30, w = 300, h = 300 } }
+        world:addWindow{ app = b, title = "c", frame = { x = 800, y = 30, w = 300, h = 300 } }
+        loadSpoon("WindowQuickJump"):bindHotkeys({ toggle = { {}, "f20" } }):start()
+        world:press("f20")
+        eq(countBadges(world), 3)
+        eq(#world:liveCanvases(), 2, "two badges on Main share one canvas")
+    end)
+
+    it("keeps badges inside the screen for windows at its right edge", function()
+        local world = mock.new()
+        world:addScreen{ name = "Main", frame = SCREEN }
+        local app = world:addApp{ name = "Edge" }
+        world:addWindow{ app = app, title = "a long window title that makes a wide badge",
+            frame = { x = SCREEN.w - 120, y = 30, w = 120, h = 300 } }
+        loadSpoon("WindowQuickJump"):bindHotkeys({ toggle = { {}, "f20" } }):start()
+        world:press("f20")
+        local r = badgeRect(badgeList(world)[1])
+        truthy(r.x + r.w <= SCREEN.x + SCREEN.w - 4, "badge ends inside the screen: " .. (r.x + r.w))
     end)
 end)
 
@@ -257,7 +303,7 @@ describe("WindowQuickJump typing", function()
         world:press("f20")
         eq(world:key{ key = "d" }, true)
         eq(wins[3].focusCount, 1)
-        eq(#world:liveCanvases(), 0)
+        eq(countBadges(world), 0)
     end)
 
     it("is case-insensitive", function()
@@ -271,11 +317,11 @@ describe("WindowQuickJump typing", function()
         local world, _, wins = setup({ windows = 12 })
         world:press("f20")
         eq(world:key{ key = "l" }, true)
-        eq(#world:liveCanvases(), 12, "overlay stays up mid-label")
+        eq(countBadges(world), 12, "overlay stays up mid-label")
         eq(dimmed(world), "A S D F G H J K", "non-matching badges dim")
         world:key{ key = "s" }
         eq(wins[10].focusCount, 1)
-        eq(#world:liveCanvases(), 0)
+        eq(countBadges(world), 0)
     end)
 
     it("backspace undoes the typed prefix", function()
@@ -292,7 +338,7 @@ describe("WindowQuickJump typing", function()
         local world, _, wins = setup()
         world:press("f20")
         eq(world:key{ key = "q" }, false)
-        eq(#world:liveCanvases(), 0)
+        eq(countBadges(world), 0)
         for _, w in ipairs(wins) do eq(w.focusCount, 0) end
     end)
 
@@ -301,7 +347,7 @@ describe("WindowQuickJump typing", function()
         world:press("f20")
         world:key{ key = "l" }
         eq(world:key{ key = "q" }, true)
-        eq(#world:liveCanvases(), 0)
+        eq(countBadges(world), 0)
     end)
 
     it("shortcuts close the overlay and pass through instead of jumping (⌘A)", function()
@@ -309,21 +355,21 @@ describe("WindowQuickJump typing", function()
         world:press("f20")
         eq(world:key{ key = "a", flags = { cmd = true } }, false)
         eq(wins[1].focusCount, 0)
-        eq(#world:liveCanvases(), 0)
+        eq(countBadges(world), 0)
     end)
 
     it("closes on Escape and consumes it", function()
         local world = setup()
         world:press("f20")
         eq(world:key{ key = "escape", chars = "\27" }, true)
-        eq(#world:liveCanvases(), 0)
+        eq(countBadges(world), 0)
     end)
 
     it("stays open for modifier-only events", function()
         local world = setup()
         world:press("f20")
         eq(world:key{ type = hs.eventtap.event.types.keyDown, code = 55, chars = "" }, false)
-        eq(#world:liveCanvases(), 4)
+        eq(countBadges(world), 4)
     end)
 
     -- The mock delivers keys to event taps before hotkeys (as remappers like Hyperkey
@@ -333,7 +379,7 @@ describe("WindowQuickJump typing", function()
         local world = setup()
         world:press("f20")
         world:key{ key = "f20", chars = "\u{F717}" }
-        eq(#world:liveCanvases(), 0, "overlay should be closed")
+        eq(countBadges(world), 0, "overlay should be closed")
         eq(world:runningTimers(), 0, "no dismiss/retry/tab timers left behind")
     end)
 
@@ -359,7 +405,7 @@ describe("WindowQuickJump typing", function()
         loadSpoon("WindowQuickJump"):bindHotkeys({ toggle = { { "cmd", "alt" }, "j" } }):start()
         world:press("j")
         eq(world:key{ key = "j", flags = { cmd = true, alt = true } }, true)
-        eq(#world:liveCanvases(), 0)
+        eq(countBadges(world), 0)
     end)
 end)
 
@@ -403,15 +449,15 @@ describe("WindowQuickJump lifecycle", function()
         local world = setup()
         world:press("f20")
         world:advance(4.9)
-        eq(#world:liveCanvases(), 4)
+        eq(countBadges(world), 4)
         world:advance(0.2)
-        eq(#world:liveCanvases(), 0)
+        eq(countBadges(world), 0)
     end)
 
     it("retries once when no windows are found yet", function()
         local world = setup({ windows = 0 })
         world:press("f20")
-        eq(#world:liveCanvases(), 0)
+        eq(countBadges(world), 0)
         local app = world:addApp{ name = "Late" }
         world:addWindow{ app = app, title = "arrived", frame = { x = 0, y = 30, w = 400, h = 300 } }
         world:advance(0.2)
@@ -422,7 +468,7 @@ describe("WindowQuickJump lifecycle", function()
         local world = setup({ windows = 0 })
         world:press("f20")
         world:advance(1)
-        eq(#world:liveCanvases(), 0)
+        eq(countBadges(world), 0)
         for _, tap in ipairs(world.taps) do falsy(tap.running) end
     end)
 
@@ -437,30 +483,30 @@ describe("WindowQuickJump lifecycle", function()
         local world = setup({ windows = 12 })
         world.ax = 0
         world:press("f20")
-        eq(#world:liveCanvases(), 12)
+        eq(countBadges(world), 12)
         truthy(world.ax <= 12 * 3 + 4, world.ax .. " AX calls for 12 windows")
     end)
 
     it("toggle() shows and hides the overlay (documented API)", function()
         local world, spoon = setup()
         eq(spoon:toggle(), spoon)
-        eq(#world:liveCanvases(), 4)
+        eq(countBadges(world), 4)
         spoon:toggle()
-        eq(#world:liveCanvases(), 0)
+        eq(countBadges(world), 0)
     end)
 
     it("toggle() is a no-op before start()", function()
         local world = mock.new()
         world:addScreen{ name = "Main", frame = SCREEN }
         loadSpoon("WindowQuickJump"):toggle()
-        eq(#world:liveCanvases(), 0)
+        eq(countBadges(world), 0)
     end)
 
     it("stop() removes the overlay, tap, timers and hotkey", function()
         local world, spoon = setup()
         world:press("f20")
         spoon:stop()
-        eq(#world:liveCanvases(), 0)
+        eq(countBadges(world), 0)
         eq(world:runningTimers(), 0)
         truthy(world.hotkeys[1].deleted)
         for _, tap in ipairs(world.taps) do falsy(tap.running) end
