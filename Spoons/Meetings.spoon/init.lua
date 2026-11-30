@@ -836,103 +836,285 @@ local function agoText(t)
     return duration(s) .. " ago"
 end
 
-local dotImage
-local function limeDot()
-    if dotImage ~= nil then return dotImage or nil end
+-- The agenda menu, built like a native macOS menu: tab-stop columns, adaptive
+-- system colors (they follow light/dark menus and the selection highlight),
+-- template icons that macOS tints itself, calendar-colored dots, and a submenu
+-- per meeting for its details and actions.
+local MENU = {
+    font = ".AppleSystemUIFont", bold = ".AppleSystemUIFontBold",
+    size = 14, small = 12,
+    width = 340,        -- right edge of the right-aligned column (service, shortcut)
+    timeEnd = 46,       -- time column, right-aligned to here ("13:45", "Now")
+    weekTimeEnd = 76,   -- wider time column for "Fri 14:00"
+    gap = 12,           -- time column to title
+}
+
+local SERVICE_SHORT = {
+    ["Google Meet"] = "Meet", ["Slack huddle"] = "Huddle",
+}
+
+local function systemColor(name) return { list = "System", name = name } end
+
+-- Styled menu text from parts { { text, color = <system color name>, bold, size } },
+-- all sharing `tabs` (tab stops). Plain text if hs.styledtext isn't available.
+local function rich(parts, tabs)
+    if not (hs.styledtext and hs.styledtext.new) then
+        local plain = {}
+        for _, part in ipairs(parts) do plain[#plain + 1] = part[1] end
+        return table.concat(plain)
+    end
+    local out
+    for _, part in ipairs(parts) do
+        local attrs = {
+            font = { name = part.bold and MENU.bold or MENU.font, size = part.size or MENU.size },
+            color = systemColor(part.color or "labelColor"),
+        }
+        if tabs then attrs.paragraphStyle = { tabStops = tabs } end
+        local piece = hs.styledtext.new(part[1], attrs)
+        out = out and (out .. piece) or piece
+    end
+    return out
+end
+
+local function tabs(timeEnd)
+    return {
+        { location = timeEnd, tabStopType = "right" },
+        { location = timeEnd + MENU.gap, tabStopType = "left" },
+        { location = MENU.width, tabStopType = "right" },
+    }
+end
+local RIGHT_TAB = { { location = MENU.width, tabStopType = "right" } }
+
+-- Monochrome 16pt template icons, drawn once; macOS tints them for light/dark
+-- menus and the highlight.
+local icons = {}
+local function icon(name)
+    if icons[name] ~= nil then return icons[name] or nil end
+    local black = { black = 1, alpha = 1 }
+    local shapes = {
+        video = {
+            { type = "rectangle", action = "stroke", strokeColor = black, strokeWidth = 1.3,
+              roundedRectRadii = { xRadius = 2, yRadius = 2 }, frame = { x = 1.65, y = 4.65, w = 9.2, h = 6.7 } },
+            { type = "segments", action = "fill", fillColor = black, closed = true,
+              coordinates = { { x = 11.6, y = 7.2 }, { x = 14.6, y = 5.2 }, { x = 14.6, y = 10.8 }, { x = 11.6, y = 8.8 } } },
+        },
+        doc = {
+            { type = "segments", action = "stroke", strokeColor = black, strokeWidth = 1.2, closed = true,
+              coordinates = { { x = 3.6, y = 1.6 }, { x = 9.4, y = 1.6 }, { x = 12.4, y = 4.6 }, { x = 12.4, y = 14.4 }, { x = 3.6, y = 14.4 } } },
+            { type = "segments", action = "stroke", strokeColor = black, strokeWidth = 1.0,
+              coordinates = { { x = 9.4, y = 1.6 }, { x = 9.4, y = 4.6 }, { x = 12.4, y = 4.6 } } },
+            { type = "rectangle", action = "fill", fillColor = black, frame = { x = 5.5, y = 7.5, w = 5, h = 1 } },
+            { type = "rectangle", action = "fill", fillColor = black, frame = { x = 5.5, y = 10, w = 5, h = 1 } },
+        },
+        sheet = {
+            { type = "rectangle", action = "stroke", strokeColor = black, strokeWidth = 1.2,
+              roundedRectRadii = { xRadius = 1.5, yRadius = 1.5 }, frame = { x = 2.6, y = 2.6, w = 10.8, h = 10.8 } },
+            { type = "rectangle", action = "fill", fillColor = black, frame = { x = 2.6, y = 5.9, w = 10.8, h = 1 } },
+            { type = "rectangle", action = "fill", fillColor = black, frame = { x = 2.6, y = 9.3, w = 10.8, h = 1 } },
+            { type = "rectangle", action = "fill", fillColor = black, frame = { x = 6.3, y = 2.6, w = 1, h = 10.8 } },
+        },
+        copy = {
+            { type = "rectangle", action = "stroke", strokeColor = black, strokeWidth = 1.2,
+              roundedRectRadii = { xRadius = 2, yRadius = 2 }, frame = { x = 5.6, y = 5.6, w = 8, h = 8.8 } },
+            { type = "segments", action = "stroke", strokeColor = black, strokeWidth = 1.2,
+              coordinates = { { x = 3.6, y = 10.4 }, { x = 2.6, y = 10.4 }, { x = 2.6, y = 2.6 }, { x = 9.6, y = 2.6 }, { x = 9.6, y = 3.6 } } },
+        },
+        calendar = {
+            { type = "rectangle", action = "stroke", strokeColor = black, strokeWidth = 1.2,
+              roundedRectRadii = { xRadius = 2.5, yRadius = 2.5 }, frame = { x = 2.1, y = 3.1, w = 11.8, h = 10.8 } },
+            { type = "rectangle", action = "fill", fillColor = black, frame = { x = 2.1, y = 3.1, w = 11.8, h = 3 },
+              roundedRectRadii = { xRadius = 2, yRadius = 2 } },
+            { type = "rectangle", action = "fill", fillColor = black, frame = { x = 4.8, y = 1.5, w = 1.3, h = 3 } },
+            { type = "rectangle", action = "fill", fillColor = black, frame = { x = 9.9, y = 1.5, w = 1.3, h = 3 } },
+        },
+        refresh = {
+            { type = "arc", action = "stroke", strokeColor = black, strokeWidth = 1.3, center = { x = 8, y = 8.5 },
+              radius = 5.2, startAngle = 60, endAngle = 380, arcRadii = false },
+            { type = "segments", action = "fill", fillColor = black, closed = true,
+              coordinates = { { x = 9.2, y = 0.8 }, { x = 13.2, y = 3.5 }, { x = 8.8, y = 5.6 } } },
+        },
+        warning = {
+            { type = "segments", action = "stroke", strokeColor = black, strokeWidth = 1.2, closed = true,
+              coordinates = { { x = 8, y = 1.8 }, { x = 14.6, y = 13.6 }, { x = 1.4, y = 13.6 } } },
+            { type = "rectangle", action = "fill", fillColor = black, frame = { x = 7.4, y = 5.6, w = 1.2, h = 4.4 } },
+            { type = "circle", action = "fill", fillColor = black, center = { x = 8, y = 11.7 }, radius = 0.8 },
+        },
+    }
     local ok, image = pcall(function()
-        local c = hs.canvas.new({ x = 0, y = 0, w = 12, h = 12 })
-        c:appendElements({ type = "circle", action = "fill", fillColor = CARD.lime, center = { x = 6, y = 6 }, radius = 4 })
+        local c = hs.canvas.new({ x = 0, y = 0, w = 16, h = 16 })
+        for _, shape in ipairs(shapes[name] or {}) do c:appendElements(shape) end
+        local img = c:imageFromCanvas()
+        c:delete()
+        if img.template then img:template(true) end
+        return img
+    end)
+    icons[name] = (ok and image) or false
+    return icons[name] or nil
+end
+
+local function docIcon(doc)
+    if doc.kind == "Google Sheet" or doc.kind == "Airtable" then return icon("sheet") end
+    return icon("doc")
+end
+
+-- A dot in the calendar's own color (like Calendar.app), drawn once per color.
+local dots = {}
+local function calendarDot(hex)
+    local key = hex or "none"
+    if dots[key] ~= nil then return dots[key] or nil end
+    local ok, image = pcall(function()
+        local c = hs.canvas.new({ x = 0, y = 0, w = 16, h = 16 })
+        c:appendElements({ type = "circle", action = "fill", center = { x = 8, y = 8 }, radius = 4.5,
+            fillColor = hexColor(hex) or { white = 0.6, alpha = 1 } })
         local img = c:imageFromCanvas()
         c:delete()
         return img
     end)
-    dotImage = (ok and image) or false
-    return dotImage or nil
+    dots[key] = (ok and image) or false
+    return dots[key] or nil
 end
 
-local function eventMenuItem(e, t, withDay)
-    local when = timeRange(e.start, e["end"], state.uses24h)
+local function copyLink(event)
+    hs.pasteboard.setContents(event.join.url)
+    hs.alert.show("Meeting link copied", 1)
+end
+
+-- Open this exact event in Calendar.app (the ical://ekevent URL Calendar handles).
+local function showInCalendar(event)
+    local id = tostring(event.id or ""):match("^(.*)@%d+$") or event.id
+    local encoded = id and id:gsub("[^%w%-%._~:]", function(c) return string.format("%%%02X", c:byte()) end)
+    local ok = encoded and pcall(hs.urlevent.openURL, "ical://ekevent/" .. encoded .. "?method=show&options=more")
+    if not ok then hs.application.launchOrFocus("Calendar") end
+end
+
+-- Title text that fits between the title column and the right-aligned column.
+local function fitTitle(title, timeEnd, rightText, bold)
+    local room = MENU.width - (timeEnd + MENU.gap) - (rightText ~= "" and (measure(rightText, MENU.size) + 18) or 0)
+    return ellipsize(title, room, MENU.size, bold and MENU.bold or MENU.font)
+end
+
+-- A meeting's submenu: details on top, then its actions.
+local function eventSubmenu(e)
+    local items = {
+        { title = rich({ { e.title, bold = true } }), disabled = true },
+        { title = rich({ { date("%a ", e.start) .. timeRange(e.start, e["end"], state.uses24h) .. " · "
+            .. spelled(e["end"] - e.start), color = "secondaryLabelColor" } }), disabled = true },
+    }
+    local meta = {}
+    if e.calendar and e.calendar ~= "" then meta[#meta + 1] = e.calendar end
+    if e.attendees > 1 then meta[#meta + 1] = e.attendees .. " people" end
+    if #meta > 0 then
+        items[#items + 1] = { title = rich({ { table.concat(meta, " · "), color = "secondaryLabelColor" } }), disabled = true }
+    end
+    if e.tentative then
+        items[#items + 1] = { title = rich({ { "Not accepted yet", color = "systemOrangeColor" } }), disabled = true }
+    end
+    items[#items + 1] = { title = "-" }
+    if e.join then
+        items[#items + 1] = { title = "Join " .. e.join.service, image = icon("video"), fn = function() openMeeting(e) end }
+    end
+    for _, doc in ipairs(e.docs or {}) do
+        items[#items + 1] = { title = "Open " .. docLabel(doc), image = docIcon(doc), fn = function() openDoc(doc) end,
+            tooltip = doc.url }
+    end
+    if e.join then
+        items[#items + 1] = { title = "Copy Meeting Link", image = icon("copy"), fn = function() copyLink(e) end }
+    end
+    if e.join or #(e.docs or {}) > 0 then items[#items + 1] = { title = "-" } end
+    items[#items + 1] = { title = "Show in Calendar", image = icon("calendar"), fn = function() showInCalendar(e) end }
+    return items
+end
+
+-- One meeting row: [dot]  time   title   service ▸
+local function eventRow(e, t, withDay)
+    local timeEnd = withDay and MENU.weekTimeEnd or MENU.timeEnd
+    local past, current = e["end"] <= t, e.start <= t and t < e["end"]
+    local when = clockTime(e.start, state.uses24h)
     if withDay then when = date("%a ", e.start) .. when end
-    local title = when .. "   " .. truncate(e.title, 48)
-    if e.join then title = title .. "   · " .. e.join.service end
-    local item = { title = title }
-    if e["end"] <= t then
-        item.disabled = true
-    elseif e.start <= t then
-        item.state = "on" -- in progress: a lime dot in the menu's check column
-        item.onStateImage = limeDot()
-    end
-    if not item.disabled then
-        if e.join then
-            item.fn = function() openMeeting(e) end
-            item.tooltip = "Join " .. e.title
-        else
-            item.fn = function() hs.application.launchOrFocus("Calendar") end
-            item.tooltip = "Open Calendar"
-        end
-    end
-    return item
+    if current then when = "Now" end
+    local service = e.join and (SERVICE_SHORT[e.join.service] or e.join.service) or ""
+    local muted = past and "tertiaryLabelColor" or nil
+    local title = rich({
+        { "\t" .. when, color = current and "systemGreenColor" or (muted or "secondaryLabelColor"), bold = current },
+        { "\t" .. fitTitle(e.title, timeEnd, service, current), color = muted or "labelColor", bold = current },
+        { "\t" .. service, color = "tertiaryLabelColor" },
+    }, tabs(timeEnd))
+    return { title = title, image = calendarDot(e.color), menu = eventSubmenu(e) }
+end
+
+local function sectionHeader(label, detail)
+    return { title = rich({ { label, bold = true, size = MENU.small, color = "secondaryLabelColor" },
+        { detail and ("   " .. detail) or "", size = MENU.small, color = "tertiaryLabelColor" } }), disabled = true }
 end
 
 local function buildMenu()
     local t = now()
     local items = {}
     local today, tomorrow = startOfDay(t), startOfDay(t) + 86400
+    local function add(item) items[#items + 1] = item end
+    local function separator() if #items > 0 and items[#items].title ~= "-" then add({ title = "-" }) end end
 
+    -- Status (setup, permission, errors)
     if state.status == "denied" then
-        items[#items + 1] = { title = "Calendar access is needed to show meetings", disabled = true }
-        items[#items + 1] = { title = "Allow Calendar Access…", fn = function() hs.urlevent.openURL(PRIVACY_URL) end }
-        items[#items + 1] = { title = "-" }
+        add({ title = rich({ { "Calendar access is off", color = "secondaryLabelColor" } }), image = icon("warning"), disabled = true })
+        add({ title = "Allow Calendar Access…", fn = function() hs.urlevent.openURL(PRIVACY_URL) end })
+        separator()
     elseif state.status == "error" then
-        items[#items + 1] = { title = state.message or "Something went wrong", disabled = true }
-        items[#items + 1] = { title = "-" }
+        add({ title = rich({ { state.message or "Something went wrong", color = "secondaryLabelColor" } }),
+            image = icon("warning"), disabled = true })
+        add({ title = "Try Again", fn = function() obj:refresh() end })
+        separator()
     elseif state.status == "building" or state.status == "starting" then
-        items[#items + 1] = { title = "Setting up calendar access…", disabled = true }
-        items[#items + 1] = { title = "-" }
+        add({ title = rich({ { state.message or "Setting up calendar access…", color = "secondaryLabelColor" } }), disabled = true })
+        separator()
     end
 
+    -- The meeting to join now (or very soon) and its documents, one click away.
     local join = joinTarget(state.events, t, config)
     if join then
-        local hint = state.joinHotkeyText and ("   " .. state.joinHotkeyText) or ""
-        items[#items + 1] = { title = "Join " .. truncate(join.title, 40) .. hint, fn = function() openMeeting(join) end }
-        items[#items + 1] = { title = "-" }
+        local when = join.start > t and ("in " .. duration(join.start - t)) or "now"
+        local shortcut = state.joinHotkeyText or ""
+        local room = MENU.width - measure("Join   " .. when, MENU.size, MENU.bold) - measure(shortcut, MENU.size) - 24
+        add({ title = rich({
+            { "Join " .. ellipsize(join.title, room, MENU.size, MENU.bold), bold = true },
+            { "  " .. when, color = "secondaryLabelColor" },
+            { "\t" .. shortcut, color = "tertiaryLabelColor" },
+        }, RIGHT_TAB), image = icon("video"), fn = function() openMeeting(join) end })
+        for _, doc in ipairs(join.docs or {}) do
+            add({ title = "Open " .. docLabel(doc), image = docIcon(doc), fn = function() openDoc(doc) end, tooltip = doc.url })
+        end
+        separator()
     end
 
     if state.status == "ok" then
         local function section(label, from, to, max)
-            local list = {}
+            local list, allDay = {}, {}
             for _, e in ipairs(state.events) do
                 if e.start >= from and e.start < to then list[#list + 1] = e end
             end
-            local allDay = {}
             for _, e in ipairs(state.allDay) do
                 if e.start < to and e["end"] > from then allDay[#allDay + 1] = e.title end
             end
-            items[#items + 1] = { title = label, disabled = true }
+            add(sectionHeader(label, dayLabel(from)))
             if #allDay > 0 then
-                items[#items + 1] = { title = "All day: " .. truncate(table.concat(allDay, ", "), 60), disabled = true }
+                add({ title = rich({ { "\tAll day", color = "secondaryLabelColor" },
+                    { "\t" .. ellipsize(table.concat(allDay, ", "), MENU.width - MENU.timeEnd - MENU.gap, MENU.size),
+                      color = "secondaryLabelColor" } }, tabs(MENU.timeEnd + 12)), disabled = true })
             end
-            if #list == 0 then
-                items[#items + 1] = { title = "No meetings", disabled = true }
+            if #list == 0 and #allDay == 0 then
+                add({ title = rich({ { "No meetings", color = "tertiaryLabelColor" } }), disabled = true })
             end
             for i, e in ipairs(list) do
                 if max and i > max then
-                    items[#items + 1] = { title = string.format("+ %d more", #list - max), disabled = true }
+                    add({ title = rich({ { string.format("%d more", #list - max), color = "tertiaryLabelColor" } }), disabled = true })
                     break
                 end
-                items[#items + 1] = eventMenuItem(e, t)
-                if e["end"] > t then
-                    for _, doc in ipairs(e.docs or {}) do
-                        items[#items + 1] = { title = "        ↗ " .. truncate(docLabel(doc), 48), indent = 1,
-                            fn = function() openDoc(doc) end, tooltip = doc.url }
-                    end
-                end
+                add(eventRow(e, t))
             end
+            separator()
         end
-        section("Today · " .. dayLabel(t), today, tomorrow)
-        items[#items + 1] = { title = "-" }
-        section("Tomorrow · " .. dayLabel(tomorrow), tomorrow, tomorrow + 86400, 4)
-        items[#items + 1] = { title = "-" }
+        section("Today", today, tomorrow)
+        section("Tomorrow", tomorrow, tomorrow + 86400, 5)
 
         -- The next few meetings after tomorrow, so a quiet day still shows what's ahead.
         local later = {}
@@ -940,15 +1122,15 @@ local function buildMenu()
             if e.isMeeting and e.start >= tomorrow + 86400 and #later < 3 then later[#later + 1] = e end
         end
         if #later > 0 then
-            items[#items + 1] = { title = "Later this week", disabled = true }
-            for _, e in ipairs(later) do items[#items + 1] = eventMenuItem(e, t, true) end
-            items[#items + 1] = { title = "-" }
+            add(sectionHeader("Later this week"))
+            for _, e in ipairs(later) do add(eventRow(e, t, true)) end
+            separator()
         end
     end
 
-    items[#items + 1] = { title = "Open Calendar", fn = function() hs.application.launchOrFocus("Calendar") end }
-    items[#items + 1] = { title = "Refresh", fn = function() obj:refresh() end }
-    items[#items + 1] = { title = "Updated " .. agoText(state.updatedAt), disabled = true }
+    add({ title = "Open Calendar", image = icon("calendar"), fn = function() hs.application.launchOrFocus("Calendar") end })
+    add({ title = rich({ { "Refresh" }, { "\tUpdated " .. agoText(state.updatedAt), color = "tertiaryLabelColor" } }, RIGHT_TAB),
+        image = icon("refresh"), fn = function() obj:refresh() end })
     return items
 end
 
@@ -1205,8 +1387,8 @@ function obj:start()
     state.status = "starting"
     if config.menubar then
         state.menubar = hs.menubar.new()
-        local icon = menubarIcon()
-        if icon then state.menubar:setIcon(icon, true) end
+        local image = menubarIcon()
+        if image then state.menubar:setIcon(image, true) end
         state.menubar:setMenu(buildMenu)
     end
     updateMenubar()

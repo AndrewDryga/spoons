@@ -476,7 +476,11 @@ function M.new()
             function c:behaviorByLabels() return self end
             function c:clickActivating() return self end
             function c:mouseCallback(fn) self._mouseCallback = fn; return self end
-            function c:imageFromCanvas() return { canvasImage = true } end
+            function c:imageFromCanvas()
+                local image = { canvasImage = true }
+                function image:template(on) self.isTemplate = on; return self end
+                return image
+            end
             function c:clickPassthrough() return self end
             world.canvases[#world.canvases + 1] = c
             return c
@@ -767,6 +771,24 @@ function M.new()
     hs.task = { new = function() return { start = function(self) return self end } end }
 
     hs.pasteboard = { setContents = function(text) world.clipboard = text; return true end }
+
+    -- hs.styledtext: runs of text with attributes; `..` joins, getString() reads.
+    local styledMT = {}
+    styledMT.__index = styledMT
+    styledMT.__concat = function(a, b)
+        local runs = {}
+        for _, r in ipairs(type(a) == "table" and a.runs or { { text = tostring(a), attrs = {} } }) do runs[#runs + 1] = r end
+        for _, r in ipairs(type(b) == "table" and b.runs or { { text = tostring(b), attrs = {} } }) do runs[#runs + 1] = r end
+        return setmetatable({ runs = runs }, styledMT)
+    end
+    function styledMT:getString()
+        local parts = {}
+        for _, r in ipairs(self.runs) do parts[#parts + 1] = r.text end
+        return table.concat(parts)
+    end
+    hs.styledtext = { new = function(text, attrs)
+        return setmetatable({ runs = { { text = text, attrs = attrs or {} } } }, styledMT)
+    end }
 
     local json = require("json")
     hs.json = { encode = json.encode, decode = json.decode }

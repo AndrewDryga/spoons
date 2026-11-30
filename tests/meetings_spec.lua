@@ -81,8 +81,27 @@ local function cards(world)
     return out
 end
 
+-- Plain text of a string or hs.styledtext value.
+local function plain(value)
+    if type(value) == "table" and value.getString then return value:getString() end
+    return value
+end
+
 local function cardText(canvas, id)
-    for _, e in ipairs(canvas.elements) do if e.id == id then return e.text end end
+    for _, e in ipairs(canvas.elements) do if e.id == id then return plain(e.text) end end
+end
+
+-- Menu helpers: plain titles, and the run (styled piece) containing some text.
+local function itemText(item) return plain(item.title) or "" end
+local function findItem(menu, needle)
+    for _, item in ipairs(menu) do
+        if itemText(item):find(needle, 1, true) then return item end
+    end
+end
+local function runWith(item, needle)
+    for _, run in ipairs(item.title.runs or {}) do
+        if run.text:find(needle, 1, true) then return run end
+    end
 end
 
 describe("Meetings links", function()
@@ -257,7 +276,7 @@ describe("Meetings setup and calendar access", function()
         local world = setup({ buildFails = true })
         eq(world.menubars[1].title, "⚠︎")
         local menu = world.menubars[1]:menu()
-        contains(menu[1].title, "xcode-select --install")
+        contains(itemText(menu[1]), "xcode-select --install")
     end)
 
     it("offers to open Privacy settings when calendar access is off", function()
@@ -422,14 +441,15 @@ describe("Meetings join hotkey and menu", function()
         local world, spoon = setup({ events = { event{ title = "Now", start = nineAM() - 60, url = "https://meet.google.com/aaa-bbbb-ccc" } } })
         spoon:bindHotkeys({ join = { { "alt", "cmd" }, "j" }, agenda = { { "alt", "cmd" }, "a" } })
         local menu = world.menubars[1]:menu()
-        eq(menu[1].title, "Join Now   ⌥⌘J")
+        contains(itemText(menu[1]), "Join Now")
+        contains(itemText(menu[1]), "\t⌥⌘J", "shortcut in the right-aligned column")
         world:press("a")
         truthy(world.menubars[1].poppedAt, "agenda opened under the menu bar item")
         world:press("j")
         eq(world.openedURLs[1], "https://meet.google.com/aaa-bbbb-ccc")
     end)
 
-    it("lists today's meetings: past ones disabled, the current one marked", function()
+    it("lists today's meetings in columns: past ones muted, the current one marked Now", function()
         local t = nineAM()
         local world = setup({ events = {
             event{ title = "Early", start = t - 7200 },
@@ -438,15 +458,46 @@ describe("Meetings join hotkey and menu", function()
             event{ title = "Tomorrow standup", start = t + 86400 },
         } })
         local menu = world.menubars[1]:menu()
-        local byTitle = {}
-        for _, item in ipairs(menu) do
-            local name = item.title:match("   (%S.-)%s*$")
-            if name then byTitle[(name:gsub("   · .*", ""))] = item end
-        end
-        truthy(byTitle["Early"].disabled, "past meeting is disabled")
-        eq(byTitle["Now"].state, "on")
-        contains(byTitle["Later"].title, "· Google Meet")
-        truthy(byTitle["Tomorrow standup"], "tomorrow is previewed")
+        local early, current, later = findItem(menu, "\tEarly"), findItem(menu, "\tNow\t"), findItem(menu, "\tLater")
+        eq(runWith(early, "Early").attrs.color.name, "tertiaryLabelColor", "past meeting is muted")
+        eq(runWith(current, "Now").attrs.color.name, "systemGreenColor")
+        eq(itemText(later), "\t10:00\tLater\tMeet", "time | title | service columns")
+        eq(#runWith(later, "Later").attrs.paragraphStyle.tabStops, 3)
+        truthy(later.image, "calendar-colored dot")
+        truthy(findItem(menu, "Tomorrow standup"), "tomorrow is previewed")
+        truthy(findItem(menu, "Today"), "section header")
+    end)
+
+    it("gives each meeting a submenu with details and actions", function()
+        local t = nineAM()
+        local world = setup({ events = { event{ id = "EVT:1@123", title = "Standup", start = t + 3600, myStatus = "pending",
+            attendees = 7, notes = "https://meet.google.com/aaa-bbbb-ccc",
+            attachments = { { url = "https://docs.google.com/spreadsheets/d/s", title = "Standup sheet" } } } } })
+        local row = findItem(world.menubars[1]:menu(), "\tStandup")
+        local sub = row.menu
+        eq(itemText(sub[1]), "Standup")
+        contains(itemText(sub[2]), "10:00–10:30 · 30 min")
+        eq(itemText(sub[3]), "me@work.example · 7 people")
+        eq(itemText(sub[4]), "Not accepted yet")
+        local join, doc, copy, show = findItem(sub, "Join Google Meet"), findItem(sub, "Open Standup sheet"),
+            findItem(sub, "Copy Meeting Link"), findItem(sub, "Show in Calendar")
+        truthy(join.image and join.image.isTemplate, "template icon")
+        doc.fn(); eq(world.openedURLs[1], "https://docs.google.com/spreadsheets/d/s")
+        copy.fn(); eq(world.clipboard, "https://meet.google.com/aaa-bbbb-ccc")
+        show.fn(); eq(world.openedURLs[2], "ical://ekevent/EVT:1?method=show&options=more")
+        join.fn(); eq(world.openedURLs[3], "https://meet.google.com/aaa-bbbb-ccc")
+    end)
+
+    it("puts the meeting to join and its documents at the top", function()
+        local t = nineAM()
+        local world, spoon = setup({ events = { event{ title = "Standup", start = t + 600, notes = "https://meet.google.com/aaa-bbbb-ccc",
+            attachments = { { url = "https://docs.google.com/spreadsheets/d/s", title = "Standup sheet" } } } } })
+        spoon:bindHotkeys({ join = { { "alt", "cmd" }, "m" } })
+        local menu = world.menubars[1]:menu()
+        eq(itemText(menu[1]), "Join Standup  in 10m\t⌥⌘M")
+        eq(itemText(menu[2]), "Open Standup sheet")
+        menu[2].fn()
+        eq(world.openedURLs[1], "https://docs.google.com/spreadsheets/d/s")
     end)
 
     it("stop() removes the menu bar item, cards and timers", function()
@@ -480,10 +531,10 @@ describe("Meetings menu on a quiet day", function()
         } })
         local menu = world.menubars[1]:menu()
         local titles = {}
-        for _, item in ipairs(menu) do titles[#titles + 1] = item.title end
+        for _, item in ipairs(menu) do titles[#titles + 1] = itemText(item) end
         local text = table.concat(titles, "\n")
         contains(text, "Later this week")
-        contains(text, os.date("%a ", t + 4 * 86400) .. "09:00–09:30   Sync with Sam")
+        contains(text, "\t" .. os.date("%a ", t + 4 * 86400) .. "09:00\tSync with Sam")
         local openTask
         for _, task in ipairs(world.tasks) do if task.path == "/usr/bin/open" then openTask = task end end
         local from, to
@@ -553,14 +604,12 @@ describe("Meetings documents", function()
         eq(#world.openedURLs, 2, "opens the rest")
     end)
 
-    it("lists documents under their meeting in the agenda", function()
+    it("lists documents in their meeting's submenu in the agenda", function()
         local world = setup({ events = { event{ title = "Standup", start = nineAM() + 3600,
             attachments = { { url = SHEET, title = "Standup sheet" } } } } })
-        local found
-        for _, item in ipairs(world.menubars[1]:menu()) do
-            if item.title:find("↗ Standup sheet", 1, true) then found = item end
-        end
-        truthy(found, "document item in the menu")
+        local row = findItem(world.menubars[1]:menu(), "\tStandup")
+        local found = findItem(row.menu, "Open Standup sheet")
+        truthy(found and found.image, "document item with an icon")
         found.fn()
         eq(world.openedURLs[1], SHEET)
     end)
