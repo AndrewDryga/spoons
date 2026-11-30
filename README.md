@@ -74,26 +74,32 @@ spoon.WindowManager:configure({
 ## WindowQuickJump
 https://github.com/user-attachments/assets/c9dde70d-4db0-4527-899e-182f6598ff78
 
-Instantly jump to any visible window by displaying keyboard badges (1-9, A-Z) on all windows.
+Jump to any window, on any display, by typing the label shown on it.
 
 ### Features
-- **Visual badges** with numbers and letters for up to 35 windows
-- **Smart positioning** prevents badge overlap
-- **Live window list** read from the window server, so natively tabbed apps (Ghostty, Finder) always badge the visible tab
+- **Home-row labels** (`A S D F…`); with more windows than keys, labels become two
+  letters (`LA`, `LS`…). No label is ever the start of another, so there's no waiting
+- **Every display**, the focused one first (it always gets the shortest labels)
+- **Crafted badges**: a lime keycap with concentric corners, text centered from real
+  font metrics and snapped to the pixel grid, a hairline lime ring and a soft shadow, so
+  labels read on dark terminals and white pages alike; the focused window's badge is blue
+- **Live window list** read from the window server, so it never misses or mislabels a window
 - **Dark mode support** with automatic theme detection
-- **Window title display** with app names
 
 ### Configuration
 
 ```lua
 hs.loadSpoon("WindowQuickJump")
 
--- Customize appearance (optional)
-spoon.WindowQuickJump.maxWindows = 35      -- Maximum windows to badge
-spoon.WindowQuickJump.badgeSize = 28       -- Badge circle size
-spoon.WindowQuickJump.badgeFontSize = 15   -- Font size
-spoon.WindowQuickJump.titleMaxWidth = 440  -- Max title width
-spoon.WindowQuickJump.badgePadding = 6     -- Edge padding
+-- Customize (optional)
+spoon.WindowQuickJump.hintChars = "asdfghjkl"  -- Label keys, best first ("123456789abcdefghijklmnopqrstuvwxyz" = pre-2.0 style)
+spoon.WindowQuickJump.allScreens = true        -- Label every display (false = focused display only)
+spoon.WindowQuickJump.maxWindows = 35          -- Maximum windows to label
+spoon.WindowQuickJump.badgeBorderWidth = 1     -- Accent ring width in points (0 = none)
+spoon.WindowQuickJump.badgeSize = 30           -- Badge height (the keycap is inset 3pt inside it)
+spoon.WindowQuickJump.badgeFontSize = 15       -- Font size
+spoon.WindowQuickJump.titleMaxWidth = 440      -- Max title width
+spoon.WindowQuickJump.badgePadding = 6         -- Edge padding
 
 -- Bind hotkey
 spoon.WindowQuickJump:bindHotkeys({
@@ -105,8 +111,12 @@ spoon.WindowQuickJump:start()
 
 ### Usage
 1. Press your hotkey (e.g., `Cmd+Alt+J`)
-2. Press the number/letter shown on the window you want
-3. Press `Escape` or the hotkey again to cancel (any other key also cancels and is passed through)
+2. Type the label shown on the window you want (two-letter labels dim the
+   others after the first letter; `Backspace` undoes a letter)
+3. `Escape` or the hotkey again cancels. Any other key also cancels and is passed
+   through; shortcuts like `Cmd+A` never trigger a jump
+
+You can also open the labels from code with `spoon.WindowQuickJump:toggle()`.
 
 ## WindowCycle
 https://github.com/user-attachments/assets/8c33d27c-ca43-430a-9578-0e21dd883bfa

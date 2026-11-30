@@ -130,6 +130,7 @@ function M.new()
         function screen:getUUID() return self._uuid end
         function screen:frame() return copyRect(self._frame) end
         function screen:fullFrame() return copyRect(self._frame) end
+        function screen:currentMode() return { scale = opts.scale or 2 } end
         self.screens[#self.screens + 1] = screen
         local spaces = opts.spaces or { id * 100 + 1 }
         self.spacesByScreen[screen._uuid] = spaces
@@ -311,7 +312,11 @@ function M.new()
 
     local hs = {}
     hs.logger = { new = function() return logger() end }
-    hs.host = { interfaceStyle = function() return world.interfaceStyle or "Dark" end }
+    -- world.interfaceStyle = false simulates light mode (real hs returns nil)
+    hs.host = { interfaceStyle = function()
+        if world.interfaceStyle == false then return nil end
+        return world.interfaceStyle or "Dark"
+    end }
     hs.accessibilityState = function() return true end
     hs.alert = { show = function(msg) world.alerts[#world.alerts + 1] = msg end }
     hs.execute = function(cmd) world.lastExecute = cmd; return world.executeResult, true end
@@ -351,6 +356,7 @@ function M.new()
             function c:show() self.visible = true; return self end
             function c:hide() self.visible = false; return self end
             function c:delete() self.deleted = true; self.visible = false end
+            c._alpha = 1.0
             function c:frame(f) if f then self._frame = copyRect(f); return self end; return self._frame end
             function c:appendElements(...)
                 for _, e in ipairs({ ... }) do self.elements[#self.elements + 1] = e end

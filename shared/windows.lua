@@ -145,31 +145,67 @@ end
 -- Public API
 --------------------------------------------------------------------------------
 
---- Records for the regular app windows on `screen` in its current Space, sorted
---- left-to-right by column, then top-to-bottom. Each record has `window`
---- (hs.window), `id`, `appName`, `frame` ({x, y, w, h}) and `band`; get its
---- "App: Title" text with M.label(rec).
-function M.currentSpaceWindows(screen)
-    if not screen then return {} end
-    local okId, screenId = pcall(function() return screen:id() end)
-    if not okId then return {} end
+--- Records for the regular app windows on each of `screens` (in its current
+--- Space), in one window-server pass. Returns a list with one entry per screen, in
+--- the order given: { screen = <hs.screen>, windows = { <record>, ... } }, each
+--- screen's windows sorted left-to-right by column, then top-to-bottom.
+---
+--- A record has `window` (hs.window), `id`, `appName`, `frame`
+--- ({x, y, w, h}) and `band`; get its "App: Title" text with M.label(rec).
+function M.windowsByScreen(screens)
+    local groups, byId = {}, {}
+    for i, screen in ipairs(screens or {}) do
+        local ok, id = pcall(function() return screen:id() end)
+        groups[i] = { screen = screen, windows = {} }
+        if ok and id ~= nil then byId[id] = groups[i] end
+    end
+    if #groups == 0 then return groups end
 
     local windows, fromLiveList = candidateWindows()
-    local records = {}
     for _, window in ipairs(windows) do
         local rec = snapshot(window, fromLiveList)
         if rec then
             -- Same rule as hs.window:screen() (largest overlap), but on the frame we
             -- already have instead of another AX round trip.
             local okScreen, onScreen = pcall(hs.screen.find, rec.frame)
-            if okScreen and onScreen and onScreen:id() == screenId then
-                records[#records + 1] = rec
+            local group = okScreen and onScreen and byId[onScreen:id()]
+            if group then
+                group.windows[#group.windows + 1] = rec
             end
         end
     end
 
-    table.sort(records, compareRecords)
-    return records
+    for _, group in ipairs(groups) do
+        table.sort(group.windows, compareRecords)
+    end
+    return groups
+end
+
+--- Records for the regular app windows on `screen` in its current Space, sorted
+--- left-to-right by column, then top-to-bottom (see M.windowsByScreen).
+function M.currentSpaceWindows(screen)
+    if not screen then return {} end
+    local groups = M.windowsByScreen({ screen })
+    return groups[1] and groups[1].windows or {}
+end
+
+--- All screens with the focused one first, then the rest left-to-right,
+--- top-to-bottom (so the screen you're on always gets the shortest labels).
+function M.screensFocusedFirst()
+    local focused = M.focusedScreen()
+    local focusedId = focused and focused:id()
+    local others = {}
+    for _, screen in ipairs(hs.screen.allScreens() or {}) do
+        if screen:id() ~= focusedId then others[#others + 1] = screen end
+    end
+    table.sort(others, function(a, b)
+        local fa, fb = a:frame(), b:frame()
+        if fa.x ~= fb.x then return fa.x < fb.x end
+        return fa.y < fb.y
+    end)
+    local out = { focused }
+    for _, screen in ipairs(others) do out[#out + 1] = screen end
+    return out
 end
 
 --- The screen holding the frontmost window, else the main screen.

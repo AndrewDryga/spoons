@@ -63,8 +63,8 @@
       },
       {
         "def": "WindowQuickJump:toggle()",
-        "desc": "Toggle the visibility of window badges",
-        "doc": "Toggle the visibility of window badges\n\nParameters:\n * None\n\nReturns:\n * The WindowQuickJump object\n\nNotes:\n * Shows numbered/lettered badges on all visible windows\n * Badges use keys 1-9 and A-Z for up to 35 windows\n * Press the corresponding key to focus that window\n * Press Escape to cancel",
+        "desc": "Show the window labels, or close them if they're showing",
+        "doc": "Show the window labels, or close them if they're showing\n\nParameters:\n * None\n\nReturns:\n * The WindowQuickJump object\n\nNotes:\n * Labels every window on every display (see allScreens)\n * Labels use hintChars (home row by default); type a label to focus that window\n * Backspace undoes a typed letter; Escape or the hotkey again cancels\n * Any other key cancels; shortcuts like Cmd+A pass through to the app",
         "name": "toggle",
         "parameters": [],
         "returns": [
@@ -78,8 +78,8 @@
     "Variable": [
       {
         "def": "WindowQuickJump.maxWindows",
-        "desc": "Maximum number of windows to show badges for",
-        "doc": "Maximum number of windows to show badges for (default: 35)",
+        "desc": "Maximum number of windows to label",
+        "doc": "Maximum number of windows to label across all displays (default: 35)",
         "name": "maxWindows",
         "signature": "WindowQuickJump.maxWindows",
         "stripped_doc": "",
@@ -87,8 +87,8 @@
       },
       {
         "def": "WindowQuickJump.badgeSize",
-        "desc": "Size of the badge circle in pixels",
-        "doc": "Size of the badge circle in pixels (default: 28)",
+        "desc": "Badge height in points",
+        "doc": "Badge height in points (default: 30). The keycap holding the label is inset 3 points inside it.",
         "name": "badgeSize",
         "signature": "WindowQuickJump.badgeSize",
         "stripped_doc": "",
@@ -129,9 +129,36 @@
         "signature": "WindowQuickJump.logger",
         "stripped_doc": "",
         "type": "Variable"
+      },
+      {
+        "def": "WindowQuickJump.hintChars",
+        "desc": "Keys used for window labels, best first",
+        "doc": "Keys used for window labels, best first (default: \"asdfghjkl\", the home row). With more windows than keys, labels become two letters; no label is ever the start of another, so typing is unambiguous. Set \"123456789abcdefghijklmnopqrstuvwxyz\" for the pre-2.0 digit/letter labels.",
+        "name": "hintChars",
+        "signature": "WindowQuickJump.hintChars",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "WindowQuickJump.allScreens",
+        "desc": "Label windows on every display",
+        "doc": "Label windows on every display, the focused display first (default: true). Set to false to label only the focused display.",
+        "name": "allScreens",
+        "signature": "WindowQuickJump.allScreens",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "WindowQuickJump.badgeBorderWidth",
+        "desc": "Width of the lime accent ring around each badge",
+        "doc": "Width in points of the accent ring around each badge (default: 1; whole points render crisp). Set to 0 for no ring.",
+        "name": "badgeBorderWidth",
+        "signature": "WindowQuickJump.badgeBorderWidth",
+        "stripped_doc": "",
+        "type": "Variable"
       }
     ],
-    "desc": "Window Quick Jump — numeric/alpha badges to quickly change focus between windows",
+    "desc": "Keyboard labels on every window to jump focus",
     "doc": "Window Quick Jump — numeric/alpha badges to quickly change focus between windows\n\nThis Spoon provides a visual method to quickly switch between windows by showing\nkeyboard badges (1-9, A-Z) on all visible windows. Press the hotkey to show badges,\nthen press the corresponding key to focus that window.\n\nDownload: [https://github.com/AndrewDryga/spoons/raw/main/WindowQuickJump.spoon.zip](https://github.com/AndrewDryga/spoons/raw/main/WindowQuickJump.spoon.zip)\n\nFeatures:\n * Visual badges with numbers and letters for up to 35 windows\n * Smart positioning to prevent badge overlap\n * Dark mode support with automatic theme detection\n * Active window highlighting\n * Window title display with app names\n * Minimized and hidden windows are automatically skipped\n\nExample configuration:\n```lua\nhs.loadSpoon(\"WindowQuickJump\")\n\n-- Customize appearance (optional)\nspoon.WindowQuickJump.maxWindows = 35      -- Maximum windows to badge\nspoon.WindowQuickJump.badgeSize = 28       -- Badge circle size\nspoon.WindowQuickJump.badgeFontSize = 15   -- Font size\nspoon.WindowQuickJump.titleMaxWidth = 440  -- Max title width\nspoon.WindowQuickJump.badgePadding = 6     -- Edge padding\n\n-- Bind hotkey\nspoon.WindowQuickJump:bindHotkeys({\n    toggle = {{\"cmd\", \"alt\"}, \"j\"}\n})\n\nspoon.WindowQuickJump:start()\n```\n\nUsage:\n1. Press your hotkey (e.g., Cmd+Alt+J) to show badges\n2. Press the number or letter shown on the window you want\n3. Press Escape to cancel without switching",
     "items": [
       {
@@ -190,8 +217,8 @@
       },
       {
         "def": "WindowQuickJump:toggle()",
-        "desc": "Toggle the visibility of window badges",
-        "doc": "Toggle the visibility of window badges\n\nParameters:\n * None\n\nReturns:\n * The WindowQuickJump object\n\nNotes:\n * Shows numbered/lettered badges on all visible windows\n * Badges use keys 1-9 and A-Z for up to 35 windows\n * Press the corresponding key to focus that window\n * Press Escape to cancel",
+        "desc": "Show the window labels, or close them if they're showing",
+        "doc": "Show the window labels, or close them if they're showing\n\nParameters:\n * None\n\nReturns:\n * The WindowQuickJump object\n\nNotes:\n * Labels every window on every display (see allScreens)\n * Labels use hintChars (home row by default); type a label to focus that window\n * Backspace undoes a typed letter; Escape or the hotkey again cancels\n * Any other key cancels; shortcuts like Cmd+A pass through to the app",
         "name": "toggle",
         "parameters": [],
         "returns": [
@@ -203,8 +230,8 @@
       },
       {
         "def": "WindowQuickJump.maxWindows",
-        "desc": "Maximum number of windows to show badges for",
-        "doc": "Maximum number of windows to show badges for (default: 35)",
+        "desc": "Maximum number of windows to label",
+        "doc": "Maximum number of windows to label across all displays (default: 35)",
         "name": "maxWindows",
         "signature": "WindowQuickJump.maxWindows",
         "stripped_doc": "",
@@ -212,8 +239,8 @@
       },
       {
         "def": "WindowQuickJump.badgeSize",
-        "desc": "Size of the badge circle in pixels",
-        "doc": "Size of the badge circle in pixels (default: 28)",
+        "desc": "Badge height in points",
+        "doc": "Badge height in points (default: 30). The keycap holding the label is inset 3 points inside it.",
         "name": "badgeSize",
         "signature": "WindowQuickJump.badgeSize",
         "stripped_doc": "",
@@ -252,6 +279,33 @@
         "doc": "Logger instance for debugging. Set logger.level to \"debug\" for verbose output.",
         "name": "logger",
         "signature": "WindowQuickJump.logger",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "WindowQuickJump.hintChars",
+        "desc": "Keys used for window labels, best first",
+        "doc": "Keys used for window labels, best first (default: \"asdfghjkl\", the home row). With more windows than keys, labels become two letters; no label is ever the start of another, so typing is unambiguous. Set \"123456789abcdefghijklmnopqrstuvwxyz\" for the pre-2.0 digit/letter labels.",
+        "name": "hintChars",
+        "signature": "WindowQuickJump.hintChars",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "WindowQuickJump.allScreens",
+        "desc": "Label windows on every display",
+        "doc": "Label windows on every display, the focused display first (default: true). Set to false to label only the focused display.",
+        "name": "allScreens",
+        "signature": "WindowQuickJump.allScreens",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "WindowQuickJump.badgeBorderWidth",
+        "desc": "Width of the lime accent ring around each badge",
+        "doc": "Width in points of the accent ring around each badge (default: 1; whole points render crisp). Set to 0 for no ring.",
+        "name": "badgeBorderWidth",
+        "signature": "WindowQuickJump.badgeBorderWidth",
         "stripped_doc": "",
         "type": "Variable"
       }

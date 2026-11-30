@@ -227,3 +227,34 @@ describe("vendored copies", function()
         end)
     end
 end)
+
+describe("windows.windowsByScreen", function()
+    it("groups windows per screen in one window-server pass", function()
+        local world, screen = layout()
+        local laptop = world:addScreen{ name = "Built-in", frame = { x = 3840, y = 0, w = 1512, h = 982 } }
+        local notes = world:addApp{ name = "Notes" }
+        world:addWindow{ app = notes, title = "todo", frame = { x = 3900, y = 30, w = 800, h = 600 } }
+        local Windows = load()
+        local calls = 0
+        local list = hs.window.list
+        hs.window.list = function(all) calls = calls + 1; return list(all) end
+        local groups = Windows.windowsByScreen({ laptop, screen })
+        eq(calls, 1)
+        eq(groups[1].screen, laptop)
+        eq(labels(Windows, groups[1].windows), "Notes: todo")
+        eq(#groups[2].windows, 5)
+    end)
+end)
+
+describe("windows.screensFocusedFirst", function()
+    it("puts the focused screen first, then the rest left to right", function()
+        local world = mock.new()
+        local left = world:addScreen{ name = "Left", frame = { x = -1920, y = 0, w = 1920, h = 1080 } }
+        local main = world:addScreen{ name = "Main", frame = SCREEN }
+        local right = world:addScreen{ name = "Right", frame = { x = 3840, y = 0, w = 1512, h = 982 } }
+        local app = world:addApp{ name = "A" }
+        world.focused = world:addWindow{ app = app, title = "t", frame = { x = 3900, y = 30, w = 500, h = 500 } }
+        local order = load().screensFocusedFirst()
+        eq(order[1], right); eq(order[2], left); eq(order[3], main)
+    end)
+end)
