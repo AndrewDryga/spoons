@@ -9,7 +9,7 @@ obj.__index = obj
 
 -- Metadata
 obj.name = "WindowCycle"
-obj.version = "1.2.1"
+obj.version = "1.3.0"
 obj.author = "Andrew Dryga"
 obj.homepage = "https://github.com/AndrewDryga/spoons"
 obj.license = "MIT - https://opensource.org/licenses/MIT"
@@ -20,13 +20,8 @@ hs = hs or {}
 -- Logger
 obj.logger = hs.logger.new('WindowCycle')
 
--- Constants
-local MIN_WINDOW_SIZE = 8     -- ignore tiny utility/HUD windows (px)
-local POSITION_TOLERANCE = 10 -- X band width (px) for left-to-right column grouping
--- Highest window-server layer that holds app windows: normal (0), floating (3) and
--- modal-panel (8) windows sit below the Dock (20); the Dock, menu bar, status items,
--- popups and overlays sit above it. Keeps AX calls to apps that own real windows.
-local MAX_APP_WINDOW_LAYER = 19
+-- Window enumeration shared with WindowQuickJump (vendored copy of shared/windows.lua).
+local Windows = dofile(debug.getinfo(1, "S").source:match("^@(.*/)") .. "windows.lua")
 
 -- Space-hop tuning. The hop is event-driven: hs.spaces.gotoSpace blocks until the
 -- Space transition finishes, then we poll to (a) pick a window verified to live on
@@ -115,142 +110,18 @@ end
 -- Window enumeration and ordering
 --------------------------------------------------------------------------------
 
-local function isValidWindow(window)
-    if not window then return false end
-    if not (window:isVisible() and window:isStandard() and not window:isMinimized()) then
-        return false
-    end
+local getFocusedScreen = Windows.focusedScreen
+local getWindowsOnCurrentSpace = Windows.currentSpaceWindows -- sorted window records
+local windowId = Windows.id
 
-    local app = window:application()
-    if app and app:isHidden() then
-        return false
-    end
-
-    local frame = window:frame()
-    return frame and frame.w >= MIN_WINDOW_SIZE and frame.h >= MIN_WINDOW_SIZE
-end
-
-local function getWindowTitle(window)
-    if not window then return "Window" end
-
-    local app = window:application()
-    local appName = app and app:name() or ""
-    local title = window:title() or ""
-
-    if #appName > 0 and #title > 0 then
-        return appName .. ": " .. title
-    elseif #appName > 0 then
-        return appName
-    elseif #title > 0 then
-        return title
-    else
-        return "Window"
-    end
-end
-
-local function compareWindows(a, b)
-    local frameA, frameB = a:frame(), b:frame()
-
-    -- Group windows into vertical bands by X so a column sorts top-to-bottom.
-    -- Quantizing to a fixed band keeps the comparator transitive; a plain
-    -- |Δx| > tolerance test is NOT transitive and can make table.sort raise
-    -- "invalid order function for sorting" on certain layouts.
-    local bandA = math.floor(frameA.x / POSITION_TOLERANCE)
-    local bandB = math.floor(frameB.x / POSITION_TOLERANCE)
-    if bandA ~= bandB then
-        return bandA < bandB
-    end
-
-    if frameA.y ~= frameB.y then
-        return frameA.y < frameB.y
-    end
-
-    local titleA = getWindowTitle(a)
-    local titleB = getWindowTitle(b)
-    if titleA ~= titleB then
-        return titleA < titleB
-    end
-
-    return a:id() < b:id() -- final tiebreak for a fully stable order
-end
-
-local function sortWindows(windows)
-    table.sort(windows, compareWindows)
-    return windows
-end
-
-local function getFocusedScreen()
-    local frontWindow = hs.window.frontmostWindow()
-    return (frontWindow and frontWindow:screen()) or hs.screen.mainScreen()
-end
-
--- Windows that are on screen right now, read live from the window server.
---
--- We deliberately don't use hs.window.filter here: it caches each window's
--- "in current Space" flag and refreshes it only on certain AX events. Apps with
--- native macOS tabs (e.g. Ghostty with `macos-titlebar-style = tabs`) keep one
--- NSWindow per tab and swap which one is on screen when you switch tabs, without
--- emitting those events — so the filter ends up holding the hidden tab and
--- missing the visible one. hs.window.list (CGWindowList, no AX) is always
--- current; we resolve only those IDs, and only through the apps that own them.
--- Returns nil if hs.window.list is unavailable so the caller can fall back.
-local function getOnScreenWindows()
-    if type(hs.window.list) ~= "function" then return nil end
-    local ok, list = pcall(hs.window.list, true) -- true = the full on-screen list
-    if not ok or type(list) ~= "table" then return nil end
-
-    local idsByPid = {}
-    for _, info in ipairs(list) do
-        local pid, id, layer = info.kCGWindowOwnerPID, info.kCGWindowNumber, info.kCGWindowLayer
-        if pid and id and type(layer) == "number" and layer >= 0 and layer <= MAX_APP_WINDOW_LAYER then
-            idsByPid[pid] = idsByPid[pid] or {}
-            idsByPid[pid][id] = true
-        end
-    end
-
-    local windows = {}
-    for pid, ids in pairs(idsByPid) do
-        local okApp, appWindows = pcall(function()
-            local app = hs.application.applicationForPID(pid)
-            return app and app:allWindows()
-        end)
-        if okApp and appWindows then
-            for _, window in ipairs(appWindows) do
-                if ids[window:id()] then
-                    windows[#windows + 1] = window
-                end
-            end
-        end
-    end
-    return windows
-end
-
-local function getWindowsOnCurrentSpace(screen)
-    if not screen then return {} end
-
-    local windows = {}
-    local screenId = screen:id()
-
-    local allWindows = getOnScreenWindows()
-    if not allWindows then
-        -- Old Hammerspoon without hs.window.list: fall back to the (cached) filter.
-        local filter = hs.window.filter and hs.window.filter.defaultCurrentSpace
-        allWindows = filter and filter:getWindows()
-    end
-    if allWindows then
-        for _, window in ipairs(allWindows) do
-            -- Guard against windows that died between enumeration and inspection.
-            local ok, keep = pcall(function()
-                local windowScreen = window:screen()
-                return windowScreen and windowScreen:id() == screenId and isValidWindow(window)
-            end)
-            if ok and keep then
-                table.insert(windows, window)
-            end
-        end
-    end
-
-    return sortWindows(windows)
+-- "App: Title" for a raw hs.window (debug logging only).
+local function windowLabel(window)
+    if not window then return "nil" end
+    local ok, appName = pcall(function()
+        local app = window:application()
+        return app and app:name()
+    end)
+    return Windows.label({ window = window, appName = (ok and appName) or "" })
 end
 
 --------------------------------------------------------------------------------
@@ -280,15 +151,16 @@ local function getCurrentSpaceIndex(screen)
     return nil, screenSpaces
 end
 
--- Pick the first/last window from a list and confirm it lives on `targetSpaceId`.
--- Returns the chosen window once it verifies, or nil if the chosen end isn't (yet)
--- on the target Space. The verification guards against the window list briefly
+-- Pick the first/last window record from a list and confirm it lives on
+-- `targetSpaceId`. Returns the chosen hs.window once it verifies, or nil if the
+-- chosen end isn't (yet) on the target Space. The verification guards against the window list briefly
 -- returning stale (previous-Space) windows right after a hop — which is what lets
 -- us drop a fixed settle delay instead of just guessing a smaller one.
 local function selectVerifiedWindow(windows, targetSpaceId, preferredPosition)
     if #windows == 0 then return nil end
 
-    local target = (preferredPosition == "last") and windows[#windows] or windows[1]
+    local rec = (preferredPosition == "last") and windows[#windows] or windows[1]
+    local target = rec and rec.window
     if not target then return nil end
 
     -- Confirm the candidate is on the target Space. If the API is unavailable or
@@ -317,11 +189,12 @@ local function logHop(info)
         "hop %s -> space %s: %s in %.0f ms (%d polls, %d focus attempts, confirmed=%s); preferred=%s; %d window(s); chose=%s",
         tostring(info.direction), tostring(info.targetSpaceId), info.reason, info.ms, info.polls,
         info.attempts, tostring(info.confirmed), tostring(info.preferredPosition), #windows,
-        info.chosen and getWindowTitle(info.chosen) or "<none>"))
-    for i, w in ipairs(windows) do
+        info.chosen and windowLabel(info.chosen) or "<none>"))
+    local chosenId = windowId(info.chosen)
+    for i, rec in ipairs(windows) do
         local onTarget = "?"
         if hs.spaces and hs.spaces.windowSpaces then
-            local ok, sp = pcall(hs.spaces.windowSpaces, w)
+            local ok, sp = pcall(hs.spaces.windowSpaces, rec.window)
             if ok and type(sp) == "table" then
                 onTarget = "no"
                 for _, sid in ipairs(sp) do
@@ -329,16 +202,10 @@ local function logHop(info)
                 end
             end
         end
-        log(string.format("    [%d] onTarget=%-3s %s%s", i, onTarget, getWindowTitle(w),
-            (w == info.chosen) and "   <== focused" or ""))
+        log(string.format("    [%d] onTarget=%-3s %s%s", i, onTarget, Windows.label(rec),
+            (chosenId ~= nil and rec.id == chosenId) and "   <== focused" or ""))
     end
-    log("    frontmost on arrival: " .. (info.frontBefore and getWindowTitle(info.frontBefore) or "nil"))
-end
-
-local function windowId(window)
-    if not window then return nil end
-    local ok, id = pcall(function() return window:id() end)
-    return ok and id or nil
+    log("    frontmost on arrival: " .. windowLabel(info.frontBefore))
 end
 
 local function hopToSpace(direction, preferredPosition, screen, currentIndex, allSpaces)
@@ -464,17 +331,20 @@ end
 -- Window cycling
 --------------------------------------------------------------------------------
 
+-- Index of the record for `currentWindow`, matched by ID (no AX calls).
 local function findCurrentWindowIndex(windows, currentWindow)
-    if not currentWindow then return nil end
-    for index, window in ipairs(windows) do
-        if window == currentWindow then
+    local currentId = windowId(currentWindow)
+    if not currentId then return nil end
+    for index, rec in ipairs(windows) do
+        if rec.id == currentId then
             return index
         end
     end
     return nil
 end
 
-local function focusWindow(window)
+local function focusWindow(rec)
+    local window = rec and rec.window
     if not window then return end
     local ok, err = pcall(function()
         window:raise()
@@ -590,6 +460,30 @@ function obj:stop()
     state.hotkeys = {}
     state.configured = false
     log("Stopped")
+    return self
+end
+
+--- WindowCycle:cycleNext()
+--- Method
+--- Focus the next window (left-to-right, top-to-bottom), hopping to the next Space
+--- past the last one. Not throttled. Requires :start().
+---
+--- Returns:
+---  * The WindowCycle object
+function obj:cycleNext()
+    if state.configured then cycleToWindow("next") else log("cycleNext() called before start()") end
+    return self
+end
+
+--- WindowCycle:cyclePrev()
+--- Method
+--- Focus the previous window, hopping to the previous Space before the first one.
+--- Not throttled. Requires :start().
+---
+--- Returns:
+---  * The WindowCycle object
+function obj:cyclePrev()
+    if state.configured then cycleToWindow("prev") else log("cyclePrev() called before start()") end
     return self
 end
 

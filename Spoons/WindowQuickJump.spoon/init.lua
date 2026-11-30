@@ -9,7 +9,7 @@ obj.__index = obj
 
 -- Metadata
 obj.name = "WindowQuickJump"
-obj.version = "1.1.1"
+obj.version = "1.2.0"
 obj.author = "Andrew Dryga"
 obj.homepage = "https://github.com/AndrewDryga/spoons"
 obj.license = "MIT - https://opensource.org/licenses/MIT"
@@ -20,16 +20,13 @@ hs = hs or {}
 -- Logger
 obj.logger = hs.logger.new('WindowQuickJump')
 
+-- Window enumeration shared with WindowCycle (vendored copy of shared/windows.lua).
+local Windows = dofile(debug.getinfo(1, "S").source:match("^@(.*/)") .. "windows.lua")
+
 -- Constants
 local ESCAPE_KEYCODE = 53
-local MIN_WINDOW_SIZE = 8      -- ignore tiny utility/HUD windows (px)
-local POSITION_TOLERANCE = 10  -- X band width (px) for left-to-right column grouping
 local RETRY_DELAY = 0.12       -- s, retry once when no windows are found yet (still loading)
 local DISMISS_TIMEOUT = 5      -- s, auto-dismiss the overlay so it can never get stuck
--- Highest window-server layer that holds app windows: normal (0), floating (3) and
--- modal-panel (8) windows sit below the Dock (20); the Dock, menu bar, status items,
--- popups and overlays sit above it. Keeps AX calls to apps that own real windows.
-local MAX_APP_WINDOW_LAYER = 19
 
 -- Badge geometry
 local BADGE_GAP = 6
@@ -119,6 +116,26 @@ local function cancelTimer(timer)
     return nil
 end
 
+-- hs.hotkey accepts several spellings per modifier; normalize to event-flag names.
+local MOD_ALIASES = {
+    cmd = "cmd", command = "cmd", ["⌘"] = "cmd",
+    alt = "alt", option = "alt", opt = "alt", ["⌥"] = "alt",
+    ctrl = "ctrl", control = "ctrl", ["⌃"] = "ctrl",
+    shift = "shift", ["⇧"] = "shift",
+}
+
+-- Whether a key event is the toggle hotkey itself (same key AND same modifiers,
+-- so e.g. a ⌘⌥J toggle never swallows the plain "J" badge key).
+local function isToggleKey(event)
+    local keys = config and config.keys
+    if not (keys and keys.code) or event:getKeyCode() ~= keys.code then return false end
+    local flags = event:getFlags() or {}
+    for _, mod in ipairs({ "cmd", "alt", "ctrl", "shift" }) do
+        if (flags[mod] and true or false) ~= (keys.modSet[mod] == true) then return false end
+    end
+    return true
+end
+
 --------------------------------------------------------------------------------
 -- Text measurement (cached per pass)
 --------------------------------------------------------------------------------
@@ -149,13 +166,23 @@ local function ellipsizeText(text, maxWidth, fontSize)
         return text
     end
 
+    -- Cut on character boundaries: slicing bytes can split a multi-byte UTF-8
+    -- character (Cyrillic, CJK, emoji, "…") and render garbage. Fall back to
+    -- bytes only if the title isn't valid UTF-8 to begin with.
+    local charCount = utf8.len(text)
+    local function prefix(n)
+        if not charCount then return text:sub(1, n) end
+        local nextChar = utf8.offset(text, n + 1)
+        return text:sub(1, (nextChar or (#text + 1)) - 1)
+    end
+
     local ellipsis = "…"
-    local low, high = 1, #text
+    local low, high = 1, charCount or #text
     local bestFit = ""
 
     while low <= high do
-        local mid = math.floor((low + high) / 2)
-        local candidate = text:sub(1, mid) .. ellipsis
+        local mid = (low + high) // 2
+        local candidate = prefix(mid) .. ellipsis
         if measureText(candidate, fontSize).w <= maxWidth then
             bestFit = candidate
             low = mid + 1
@@ -165,148 +192,6 @@ local function ellipsizeText(text, maxWidth, fontSize)
     end
 
     return bestFit ~= "" and bestFit or ellipsis
-end
-
---------------------------------------------------------------------------------
--- Window enumeration and ordering
---------------------------------------------------------------------------------
-
-local function isValidWindow(w)
-    if not w then return false end
-    if not (w:isVisible() and w:isStandard() and not w:isMinimized()) then
-        return false
-    end
-
-    local app = w:application()
-    if app and app:isHidden() then
-        return false
-    end
-
-    local frame = w:frame()
-    return frame and frame.w >= MIN_WINDOW_SIZE and frame.h >= MIN_WINDOW_SIZE
-end
-
-local function getWindowTitle(w)
-    if not w then return "Window" end
-
-    local app = w:application()
-    local appName = app and app:name() or ""
-    local title = w:title() or ""
-
-    if #appName > 0 and #title > 0 then
-        return appName .. ": " .. title
-    elseif #appName > 0 then
-        return appName
-    elseif #title > 0 then
-        return title
-    else
-        return "Window"
-    end
-end
-
-local function compareWindows(a, b)
-    local frameA, frameB = a:frame(), b:frame()
-
-    -- Group windows into vertical bands by X so a column sorts top-to-bottom.
-    -- Quantizing to a fixed band keeps the comparator transitive; a plain
-    -- |Δx| > tolerance test is NOT transitive and can make table.sort raise
-    -- "invalid order function for sorting" on certain layouts.
-    local bandA = math.floor(frameA.x / POSITION_TOLERANCE)
-    local bandB = math.floor(frameB.x / POSITION_TOLERANCE)
-    if bandA ~= bandB then
-        return bandA < bandB
-    end
-
-    if frameA.y ~= frameB.y then
-        return frameA.y < frameB.y
-    end
-
-    local titleA = getWindowTitle(a)
-    local titleB = getWindowTitle(b)
-    if titleA ~= titleB then
-        return titleA < titleB
-    end
-
-    return a:id() < b:id() -- final tiebreak for a fully stable order
-end
-
-local function sortWindows(windows)
-    table.sort(windows, compareWindows)
-    return windows
-end
-
-local function getFocusedScreen()
-    local frontWindow = hs.window.frontmostWindow()
-    return (frontWindow and frontWindow:screen()) or hs.screen.mainScreen()
-end
-
--- Windows that are on screen right now, read live from the window server.
---
--- We deliberately don't use hs.window.filter here: it caches each window's
--- "in current Space" flag and refreshes it only on certain AX events. Apps with
--- native macOS tabs (e.g. Ghostty with `macos-titlebar-style = tabs`) keep one
--- NSWindow per tab and swap which one is on screen when you switch tabs, without
--- emitting those events — so the filter ends up holding the hidden tab and
--- missing the visible one. hs.window.list (CGWindowList, no AX) is always
--- current; we resolve only those IDs, and only through the apps that own them.
--- Returns nil if hs.window.list is unavailable so the caller can fall back.
-local function getOnScreenWindows()
-    if type(hs.window.list) ~= "function" then return nil end
-    local ok, list = pcall(hs.window.list, true) -- true = the full on-screen list
-    if not ok or type(list) ~= "table" then return nil end
-
-    local idsByPid = {}
-    for _, info in ipairs(list) do
-        local pid, id, layer = info.kCGWindowOwnerPID, info.kCGWindowNumber, info.kCGWindowLayer
-        if pid and id and type(layer) == "number" and layer >= 0 and layer <= MAX_APP_WINDOW_LAYER then
-            idsByPid[pid] = idsByPid[pid] or {}
-            idsByPid[pid][id] = true
-        end
-    end
-
-    local windows = {}
-    for pid, ids in pairs(idsByPid) do
-        local okApp, appWindows = pcall(function()
-            local app = hs.application.applicationForPID(pid)
-            return app and app:allWindows()
-        end)
-        if okApp and appWindows then
-            for _, window in ipairs(appWindows) do
-                if ids[window:id()] then
-                    windows[#windows + 1] = window
-                end
-            end
-        end
-    end
-    return windows
-end
-
-local function getWindowsOnCurrentSpace(screen)
-    if not screen then return {} end
-
-    local windows = {}
-    local screenId = screen:id()
-
-    local allWindows = getOnScreenWindows()
-    if not allWindows then
-        -- Old Hammerspoon without hs.window.list: fall back to the (cached) filter.
-        local filter = hs.window.filter and hs.window.filter.defaultCurrentSpace
-        allWindows = filter and filter:getWindows()
-    end
-    if allWindows then
-        for _, window in ipairs(allWindows) do
-            -- Guard against windows that died between enumeration and inspection.
-            local ok, keep = pcall(function()
-                local windowScreen = window:screen()
-                return windowScreen and windowScreen:id() == screenId and isValidWindow(window)
-            end)
-            if ok and keep then
-                table.insert(windows, window)
-            end
-        end
-    end
-
-    return sortWindows(windows)
 end
 
 --------------------------------------------------------------------------------
@@ -372,22 +257,14 @@ local function findNonOverlappingPosition(badgeFrame, existingFrames, padding)
     return adjusted
 end
 
-local function createBadge(window, index, palette, isActive, existingFrames)
+-- `rec` is a window record from Windows.currentSpaceWindows (frame already read).
+local function createBadge(rec, index, palette, isActive, existingFrames)
     local badge = config and config.badge
     if not badge then
         log("Warning: config not initialized in createBadge")
         return nil
     end
-    if not window then
-        log("Warning: createBadge called with nil window")
-        return nil
-    end
-
-    local windowFrame = window:frame()
-    if not windowFrame then
-        log("Warning: window has no frame")
-        return nil
-    end
+    local windowFrame = rec.frame
 
     local chipWidth = badge.size
     local padding = badge.padding
@@ -396,7 +273,7 @@ local function createBadge(window, index, palette, isActive, existingFrames)
     local textYOffset = badge.textYOffset
 
     local badgeChar = indexToChar(index)
-    local windowTitle = getWindowTitle(window)
+    local windowTitle = Windows.label(rec)
     local truncatedTitle = ellipsizeText(windowTitle, maxTitleWidth, fontSize)
 
     local pillHeight = math.max(chipWidth, fontSize + PILL_EXTRA_HEIGHT)
@@ -494,9 +371,10 @@ end
 local function enterNumberMode()
     log("Entering number mode")
     measureCache = {} -- bound the cache to a single pass
+    local startedAt = config and config.debug and hs.timer.absoluteTime()
 
-    local screen = getFocusedScreen()
-    local windows = getWindowsOnCurrentSpace(screen)
+    local screen = Windows.focusedScreen()
+    local windows = Windows.currentSpaceWindows(screen)
     local maxWindows = (config and config.maxWindows) or DEFAULTS.maxWindows
     local count = math.min(maxWindows, #windows)
 
@@ -517,30 +395,34 @@ local function enterNumberMode()
     state.numActive = true
 
     local palette = getColorPalette()
-    local focusedWindow = hs.window.focusedWindow()
-    local focusedWindowId = focusedWindow and focusedWindow:id()
+    local focusedWindowId = Windows.id(hs.window.focusedWindow())
     local drawnFrames = {}
 
     -- Draw badges and build the key -> window map in one pass.
     state.canvases = {}
     local keyMapping = {}
     for i = 1, count do
-        local window = windows[i]
-        if window then
-            local isActive = (focusedWindowId and window:id() == focusedWindowId) or false
-            local badge = createBadge(window, i, palette, isActive, drawnFrames)
-            if badge then
-                table.insert(state.canvases, badge)
-            end
-            keyMapping[string.lower(indexToChar(i))] = window
+        local rec = windows[i]
+        local isActive = (focusedWindowId ~= nil and rec.id == focusedWindowId)
+        local badge = createBadge(rec, i, palette, isActive, drawnFrames)
+        if badge then
+            table.insert(state.canvases, badge)
         end
+        keyMapping[string.lower(indexToChar(i))] = rec.window
+    end
+
+    if startedAt then
+        log(string.format("Badged %d window(s) in %.1f ms", count,
+            (hs.timer.absoluteTime() - startedAt) / 1e6))
     end
 
     -- Capture the next keystroke. The tap is listen-through (returns false) for
     -- keys we don't handle, except that any printable non-badge key dismisses the
     -- overlay so it can't sit there swallowing badge keys.
     state.tap = hs.eventtap.new({ hs.eventtap.event.types.keyDown }, function(event)
-        if event:getKeyCode() == ESCAPE_KEYCODE then
+        -- Escape, or the toggle hotkey again, closes the overlay. Consume the toggle
+        -- key: if it passed through, the hotkey would fire and reopen the overlay.
+        if event:getKeyCode() == ESCAPE_KEYCODE or isToggleKey(event) then
             exitNumberMode()
             return true
         end
@@ -553,7 +435,7 @@ local function enterNumberMode()
         local targetWindow = keyMapping[string.lower(chars)]
         if targetWindow then
             exitNumberMode()
-            if isValidWindow(targetWindow) then
+            if Windows.isUsable(targetWindow) then
                 pcall(function() targetWindow:focus() end) -- focus() also raises
             end
             return true
@@ -581,15 +463,17 @@ local function enterNumberMode()
     state.dismissTimer = hs.timer.doAfter(DISMISS_TIMEOUT, exitNumberMode)
 end
 
+local function toggle()
+    if state.numActive then
+        exitNumberMode()
+    else
+        enterNumberMode()
+    end
+end
+
 -- Bind the toggle hotkey.
 local function bindHotkeys()
-    state.hotkey = hs.hotkey.bind(config.keys.mod, config.keys.num, function()
-        if state.numActive then
-            exitNumberMode()
-        else
-            enterNumberMode()
-        end
-    end)
+    state.hotkey = hs.hotkey.bind(config.keys.mod, config.keys.num, toggle)
 end
 
 --------------------------------------------------------------------------------
@@ -619,6 +503,12 @@ function obj:start()
             num = keys.num or DEFAULTS.keys.num,
         },
     }
+    config.keys.code = hs.keycodes.map[config.keys.num]
+    config.keys.modSet = {}
+    for _, mod in ipairs(config.keys.mod) do
+        local name = MOD_ALIASES[string.lower(mod)] or MOD_ALIASES[mod]
+        if name then config.keys.modSet[name] = true end
+    end
 
     -- Honor `spoon.WindowQuickJump.debug = true` (the logger.level setter works too).
     if config.debug then
@@ -638,6 +528,22 @@ function obj:stop()
     state.allowRetry = true
     state.configured = false
     log("Stopped")
+    return self
+end
+
+--- WindowQuickJump:toggle()
+--- Method
+--- Show the window badges, or close them if they're showing. Lets you trigger the
+--- overlay from anything (a URL event, another hotkey library). Requires :start().
+---
+--- Returns:
+---  * The WindowQuickJump object
+function obj:toggle()
+    if not state.configured then
+        log("toggle() called before start(); ignoring")
+        return self
+    end
+    toggle()
     return self
 end
 

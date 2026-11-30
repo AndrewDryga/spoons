@@ -1,8 +1,9 @@
 # Hammerspoon Spoons
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Hammerspoon](https://img.shields.io/badge/Hammerspoon-0.9.81+-blue.svg)](http://www.hammerspoon.org/)
-[![macOS](https://img.shields.io/badge/macOS-10.12+-green.svg)](https://www.apple.com/macos/)
+[![Test](https://github.com/AndrewDryga/spoons/actions/workflows/test.yml/badge.svg)](https://github.com/AndrewDryga/spoons/actions/workflows/test.yml)
+[![Hammerspoon](https://img.shields.io/badge/Hammerspoon-1.1+-blue.svg)](http://www.hammerspoon.org/)
+[![macOS](https://img.shields.io/badge/macOS-15-green.svg)](https://www.apple.com/macos/)
 
 A collection of powerful mostly window management Spoons for [Hammerspoon](http://www.hammerspoon.org/), providing efficient keyboard-driven window control for macOS.
 
@@ -78,6 +79,7 @@ Instantly jump to any visible window by displaying keyboard badges (1-9, A-Z) on
 ### Features
 - **Visual badges** with numbers and letters for up to 35 windows
 - **Smart positioning** prevents badge overlap
+- **Live window list** read from the window server, so natively tabbed apps (Ghostty, Finder) always badge the visible tab
 - **Dark mode support** with automatic theme detection
 - **Window title display** with app names
 
@@ -104,7 +106,7 @@ spoon.WindowQuickJump:start()
 ### Usage
 1. Press your hotkey (e.g., `Cmd+Alt+J`)
 2. Press the number/letter shown on the window you want
-3. Press `Escape` to cancel
+3. Press `Escape` or the hotkey again to cancel (any other key also cancels and is passed through)
 
 ## WindowCycle
 https://github.com/user-attachments/assets/8c33d27c-ca43-430a-9578-0e21dd883bfa
@@ -152,7 +154,8 @@ Lightweight keystroke visualizer. Shows typed characters, modifier-only presses,
 It's useful for demos, video recordings, and live streams where you want to show which hotkeys you have pressed.
 
 ### Features
-- Listen-only event tap when supported (does not intercept keystrokes)
+- Observe-only event tap (never intercepts keystrokes)
+- Held keys are shown once (auto-repeat is hidden); quick repeated presses show as `×N`
 - Show all keys or shortcuts-only
 - Modifier-only display (⌘ ⌥ ⌃ ⇧)
 - Fade-out with TTL, multiple pills with spacing
@@ -321,15 +324,20 @@ spoon.WindowCycle:bindHotkeys({
 Enable debug logging:
 
 ```lua
-spoon.WindowQuickJump.logger.level = "debug"
+spoon.WindowQuickJump.logger.level = "debug" -- also logs how long each badge pass took
 spoon.WindowCycle.logger.level = "debug"
-spoon.WindowManager.debug = true
+spoon.WindowManager:configure({ debug = true, --[[ ...rest of your config ]] })
 ```
+
+For live inspection from a terminal, load Hammerspoon's IPC module in your
+`init.lua` (`require("hs.ipc")`) and use the `hs` CLI, e.g.
+`hs -c 'return spoon.WindowManager:status()'`. Note that this lets any process
+running as your user execute Lua inside Hammerspoon.
 
 ## 📋 Requirements
 
-- macOS 10.12 or later
-- [Hammerspoon](http://www.hammerspoon.org/) 0.9.81 or later
+- [Hammerspoon](http://www.hammerspoon.org/) 1.1 or later (developed and tested on 1.1.1)
+- macOS 15 Sequoia (what the spoons are developed and tested on; older versions may work)
 - Accessibility permissions for Hammerspoon (System Preferences → Security & Privacy → Privacy → Accessibility)
 
 ## 🐛 Troubleshooting
@@ -341,7 +349,7 @@ spoon.WindowManager.debug = true
 
 ### Badges/Windows not appearing
 1. Check that windows are on the current space
-2. Minimized and hidden windows are intentionally skipped
+2. Minimized and hidden windows, and non-standard windows (panels, HUDs), are intentionally skipped
 3. Try increasing `maxWindows` if you have many windows
 
 ### Space switching issues
@@ -360,15 +368,35 @@ Each Spoon provides standard methods:
 
 See individual Spoon sections above for specific configuration options.
 
+## 🧪 Development
+
+```bash
+brew install lua@5.4 luacheck   # Hammerspoon embeds Lua 5.4
+scripts/test.sh                 # luacheck + unit tests (same as CI)
+scripts/test.sh windowcycle     # only spec files matching a filter
+```
+
+- **Tests** live in `tests/*_spec.lua` and run outside Hammerspoon against a fake
+  `hs` (`tests/mock_hs.lua`) that models screens, Spaces, native tabs, timers,
+  hotkeys and event taps. It counts Accessibility calls, so the specs also guard
+  the per-keypress AX budget of WindowCycle and WindowQuickJump.
+- **Shared code**: WindowCycle and WindowQuickJump share their window enumeration
+  in `shared/windows.lua`. Each spoon ships a copy as `windows.lua` (spoons must be
+  self-contained zips). After editing it, run `scripts/sync-shared.sh`; the tests
+  fail if a copy drifts.
+- **CI** (`.github/workflows/test.yml`) runs on every push and pull request, and
+  the release workflow won't publish unless it passes.
+
 ## 🤝 Contributing
 
 Contributions are welcome! Please feel free to submit a Pull Request.
 
 1. Fork the repository
 2. Create your feature branch (`git checkout -b feature/AmazingFeature`)
-3. Commit your changes (`git commit -m 'Add some AmazingFeature'`)
-4. Push to the branch (`git push origin feature/AmazingFeature`)
-5. Open a Pull Request
+3. Run `scripts/test.sh` and add a spec for your change
+4. Commit your changes (`git commit -m 'Add some AmazingFeature'`)
+5. Push to the branch (`git push origin feature/AmazingFeature`)
+6. Open a Pull Request
 
 ## 📄 License
 

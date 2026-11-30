@@ -6,6 +6,10 @@ local config = {
     debug = false, -- enable/disable verbose logging
 }
 
+-- Command-line access (`hs -c '<lua>'`) for live debugging, reloads and tests.
+-- Lets any process running as this user execute Lua inside Hammerspoon.
+require("hs.ipc")
+
 -- It is useful to have a visible sign that Hammerspoon has (re)loaded its config
 hs.console.clearConsole()
 print("")

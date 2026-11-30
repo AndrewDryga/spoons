@@ -895,7 +895,7 @@ local function poll_for_app_windows(bid_or_app, on_done)
         interval = T.APP.READY_POLL_INTERVAL,
         timeout = T.APP.WINDOW_POLL_TIMEOUT,
         retries = 1,
-    }, function(success, app)
+    }, function(_, app)
         if on_done then on_done(app) end
     end)
 end
@@ -1107,7 +1107,7 @@ local function compute_tile_frame(tile_spec, screen)
     end
 
     local anchor = tile_spec.anchor or "center"
-    local x, y = frame.x, frame.y
+    local x, y
 
     -- Vertical anchor
     if anchor:find("top") then
@@ -1237,25 +1237,6 @@ end
 -- Window Collection and Management
 --------------------------------------------------------------------------------
 
-local function collect_app_windows(bundleSet)
-    local mapping = {}
-    for bid, _ in pairs(bundleSet) do
-        local app = get_app(bid)
-        if app and app:isRunning() then
-            mapping[bid] = {
-                app = app,
-                windows = app:allWindows() or {}
-            }
-        else
-            mapping[bid] = {
-                app = nil,
-                windows = {}
-            }
-        end
-    end
-    return mapping
-end
-
 local function expand_fullscreen_order_block(baseOrder, appWindows)
     if not baseOrder or #baseOrder == 0 then return {} end
 
@@ -1288,7 +1269,7 @@ local function expand_fullscreen_order_block(baseOrder, appWindows)
     local expanded = {}
     for _, bid in ipairs(baseOrder) do
         local n = counts[bid] or 0
-        for i = 1, n do
+        for _ = 1, n do
             expanded[#expanded + 1] = bid
         end
     end
@@ -1458,7 +1439,7 @@ local function apply_fullscreen(fullscreenOrder, appWindows, target_screen, on_d
     local max_iterations = total * 10 + 50
     local operation_id = state.current_operation_id
 
-    local function process_next(new_sid, was_adopted, bid)
+    local function process_next(new_sid, was_adopted, occupant_bid)
         -- Check if operation was cancelled
         if operation_id ~= state.current_operation_id then
             Logger:debug("Fullscreen operation cancelled")
@@ -1468,13 +1449,13 @@ local function apply_fullscreen(fullscreenOrder, appWindows, target_screen, on_d
         if new_sid then
             table.insert(new_space_ids, new_sid)
             -- Cache the space immediately since we know what app it contains
-            if bid then
+            if occupant_bid then
                 state.model.spaces[new_sid] = {
                     type = SPACE_TYPES.FULLSCREEN,
-                    occupantBid = bid,
+                    occupantBid = occupant_bid,
                     timestamp = hs.timer.secondsSinceEpoch()
                 }
-                Logger:debug("Cached new fullscreen space %s -> %s", tostring(new_sid), bid)
+                Logger:debug("Cached new fullscreen space %s -> %s", tostring(new_sid), occupant_bid)
             end
             -- After creating a new fullscreen, macOS switches to the fullscreen space
             -- We need to switch back to first space before processing next window
@@ -1660,8 +1641,8 @@ local function apply_fullscreen(fullscreenOrder, appWindows, target_screen, on_d
             pcall(function() hs.spaces.moveWindowToSpace(win, active_space) end)
         end
 
-        make_window_fullscreen(win, bid, function(new_sid)
-            process_next(new_sid, false, bid) -- false = not adopted, pass bid for caching
+        make_window_fullscreen(win, bid, function(created_sid)
+            process_next(created_sid, false, bid) -- false = not adopted, pass bid for caching
         end)
     end
 
@@ -1779,7 +1760,6 @@ scan_and_normalize_spaces = function(target_screen, tilingSet, appWindows, callb
         Logger:info("Scanning %d fullscreen spaces", #fullscreen_spaces)
     end
 
-    local original_space = hs.spaces.activeSpaceOnScreen()
     local i = 1
     local normalized = 0
     local hopped_screens, hopped_uuids = {}, {} -- other displays we switched Spaces on
@@ -1843,15 +1823,14 @@ scan_and_normalize_spaces = function(target_screen, tilingSet, appWindows, callb
         -- Check if we already know about this space and if it needs normalization
         local cached_entry = state.model.spaces[sid]
         local needs_visit = false
-        local needs_normalize = false
 
         if not cached_entry then
             -- Not cached, need to visit to discover
             needs_visit = true
         elseif cached_entry.occupantBid and tilingSet[cached_entry.occupantBid] then
-            -- Cached and needs normalization
+            -- Cached occupant should be tiled: visit to normalize (the visit
+            -- re-checks the live occupant before acting)
             needs_visit = true
-            needs_normalize = true
         end
 
         if not needs_visit then
@@ -1907,10 +1886,18 @@ scan_and_normalize_spaces = function(target_screen, tilingSet, appWindows, callb
                         tostring(sid), tostring(bid))
                     normalized = normalized + 1
 
-                    -- Ensure we have the front window focused before trying to exit fullscreen
+                    -- "Exit Full Screen" acts on the app's focused window, so focus the
+                    -- occupant first and wait until the app reports it focused (usually
+                    -- one poll). Bounded by the old fixed 0.1s and proceeds regardless,
+                    -- as before; unlike the old bare doAfter, pollUntil is tracked, so
+                    -- an interrupted layout no longer exits fullscreen after the fact.
                     if front then
                         pcall(function() front:focus() end)
-                        hs.timer.doAfter(0.1, function()
+                        local front_id = front:id()
+                        pollUntil("focus_" .. tostring(bid), function()
+                            local focused = app:focusedWindow()
+                            return focused ~= nil and focused:id() == front_id
+                        end, { interval = 0.02, timeout = 0.1 }, function()
                             exit_fullscreen_for_app(app, function()
                                 poll_for_window_settling(app, process_space)
                             end)
@@ -2101,7 +2088,7 @@ function M.apply_layout(layout)
                     fs_reversed[#fs_reversed + 1] = fs_order[i]
                 end
 
-                apply_fullscreen(fs_reversed, appWindows, target_screen, function(new_spaces)
+                apply_fullscreen(fs_reversed, appWindows, target_screen, function()
                     -- Focus requested app
                     if parsed.focusApp then
                         local entry = appWindows[parsed.focusApp]
@@ -2132,7 +2119,7 @@ function M.apply_layout(layout)
                     -- Skip the second pass entirely if a newer layout superseded us.
                     if abort_if_cancelled("before second tiling pass") then return end
                     -- Only refresh windows for tiled apps
-                    for tileName, bundleIDs in pairs(parsed.tiling) do
+                    for _, bundleIDs in pairs(parsed.tiling) do
                         for _, bid in ipairs(bundleIDs) do
                             local app = get_app(bid)
                             if app and appWindows[bid] then
@@ -2242,6 +2229,12 @@ function M.teardown()
     -- Reset flags
     state.is_applying = false
     state.is_discovering_spaces = false
+
+    -- Forget the selected profile so the next setup() re-selects it and rebinds
+    -- its hotkeys. Keeping it made setup() see "profile unchanged" and skip the
+    -- rebind, so stop()+start() (or re-running start()) left no layout hotkeys.
+    state.current_screen_name = nil
+    state.current_screen = nil
 
     Logger:info("Window manager teardown complete")
 end
@@ -2365,7 +2358,7 @@ end
 ---
 --- Notes:
 ---  * This method exists for API consistency but hotkeys are actually defined in the layout configuration
-function obj:bindHotkeys(mapping)
+function obj:bindHotkeys(_mapping)
     -- Hotkeys are defined in the layout configuration
     return self
 end

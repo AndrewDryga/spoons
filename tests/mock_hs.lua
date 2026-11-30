@@ -1,0 +1,517 @@
+-- A small fake Hammerspoon (`hs`) for unit-testing the spoons outside Hammerspoon.
+--
+-- It models just enough of a window server to exercise real spoon code: screens,
+-- apps and windows, Spaces (a window is on screen when its Space is the active one
+-- on its screen), native tabs (inactive tabs are hidden from AX and off screen), a
+-- manual clock with timers, hotkeys, event taps and canvases.
+--
+-- Every Accessibility-backed hs.window method bumps `world.ax`, so tests can assert
+-- AX call budgets (each real AX call is a round trip into the owning app).
+--
+-- Usage:
+--   local world = require("mock_hs").new()   -- installs a fresh global `hs`
+--   local screen = world:addScreen{ name = "Main", frame = { x = 0, y = 0, w = 1000, h = 800 } }
+--   local app = world:addApp{ name = "Zed", bundleID = "dev.zed.Zed" }
+--   local win = world:addWindow{ app = app, title = "main.lua", frame = { x = 0, y = 25, w = 500, h = 400 } }
+--   world:advance(0.5)                       -- run timers due in the next 0.5s
+
+local M = {}
+
+local function copyRect(r)
+    return { x = r.x, y = r.y, w = r.w, h = r.h }
+end
+
+local function overlapArea(a, b)
+    local w = math.min(a.x + a.w, b.x + b.w) - math.max(a.x, b.x)
+    local h = math.min(a.y + a.h, b.y + b.h) - math.max(a.y, b.y)
+    if w <= 0 or h <= 0 then return 0 end
+    return w * h
+end
+
+local KEYCODES = {
+    a = 0, s = 1, d = 2, f = 3, h = 4, g = 5, z = 6, x = 7, c = 8, v = 9, b = 11, q = 12,
+    w = 13, e = 14, r = 15, y = 16, t = 17, ["1"] = 18, ["2"] = 19, ["3"] = 20, ["4"] = 21,
+    ["6"] = 22, ["5"] = 23, equal = 24, ["9"] = 25, ["7"] = 26, minus = 27, ["8"] = 28,
+    ["0"] = 29, rightbracket = 30, o = 31, u = 32, leftbracket = 33, i = 34, p = 35,
+    ["return"] = 36, l = 37, j = 38, quote = 39, k = 40, semicolon = 41, backslash = 42,
+    comma = 43, slash = 44, n = 45, m = 46, period = 47, tab = 48, space = 49, grave = 50,
+    delete = 51, escape = 53, f17 = 64, f18 = 79, f19 = 80, f20 = 90, f5 = 96, f6 = 97,
+    f7 = 98, f3 = 99, f8 = 100, f9 = 101, f11 = 103, f13 = 105, f16 = 106, f14 = 107,
+    f10 = 109, f12 = 111, f15 = 113, home = 115, pageup = 116, forwarddelete = 117, f4 = 118,
+    ["end"] = 119, f2 = 120, pagedown = 121, f1 = 122, left = 123, right = 124, down = 125,
+    up = 126,
+}
+
+function M.new()
+    local world = {
+        ax = 0,              -- Accessibility calls made through hs.window methods
+        textMeasures = 0,    -- hs.drawing.getTextDrawingSize calls
+        clock = 1000.0,      -- seconds (hs.timer.secondsSinceEpoch)
+        timers = {},
+        hotkeys = {},
+        taps = {},
+        canvases = {},
+        alerts = {},
+        notifications = {},
+        apps = {},           -- by pid
+        appList = {},
+        windows = {},        -- z-order, front first
+        screens = {},
+        activeSpace = {},    -- screen uuid -> active space id
+        spacesByScreen = {}, -- screen uuid -> { space ids }
+        focused = nil,
+        installed = {},      -- bundle ID -> path (hs.application.pathForBundleID)
+        extraWindowList = {},-- extra hs.window.list entries (status items, etc.)
+        filterWindows = nil, -- hs.window.filter.defaultCurrentSpace contents (defaults to AX-visible windows)
+        executeResult = "",
+        nextPid = 100,
+        nextWid = 1,
+    }
+
+    ----------------------------------------------------------------------------
+    -- Clock and timers
+    ----------------------------------------------------------------------------
+
+    local function newTimer(interval, fn, repeating)
+        local t = { interval = interval, fn = fn, repeating = repeating, isRunning = false }
+        function t:start()
+            self.isRunning = true
+            self.fireAt = world.clock + self.interval
+            world.timers[#world.timers + 1] = self
+            return self
+        end
+        function t:stop() self.isRunning = false; return self end
+        function t:running() return self.isRunning end
+        return t
+    end
+
+    --- Advance the clock by `dt` seconds, firing due timers in time order.
+    function world:advance(dt)
+        local target = self.clock + (dt or 0)
+        while true do
+            local nextTimer
+            for _, t in ipairs(self.timers) do
+                if t.isRunning and t.fireAt <= target and (not nextTimer or t.fireAt < nextTimer.fireAt) then
+                    nextTimer = t
+                end
+            end
+            if not nextTimer then break end
+            self.clock = math.max(self.clock, nextTimer.fireAt)
+            if nextTimer.repeating then
+                nextTimer.fireAt = self.clock + nextTimer.interval
+            else
+                nextTimer.isRunning = false
+            end
+            nextTimer.fn(nextTimer)
+        end
+        self.clock = target
+        -- drop finished timers
+        local live = {}
+        for _, t in ipairs(self.timers) do if t.isRunning then live[#live + 1] = t end end
+        self.timers = live
+    end
+
+    function world:runningTimers()
+        local n = 0
+        for _, t in ipairs(self.timers) do if t.isRunning then n = n + 1 end end
+        return n
+    end
+
+    ----------------------------------------------------------------------------
+    -- Screens and Spaces
+    ----------------------------------------------------------------------------
+
+    function world:addScreen(opts)
+        local id = opts.id or (#self.screens + 1)
+        local screen = { _id = id, _name = opts.name or ("Screen " .. id), _frame = copyRect(opts.frame),
+            _uuid = opts.uuid or ("UUID-" .. id) }
+        function screen:id() return self._id end
+        function screen:name() return self._name end
+        function screen:getUUID() return self._uuid end
+        function screen:frame() return copyRect(self._frame) end
+        function screen:fullFrame() return copyRect(self._frame) end
+        self.screens[#self.screens + 1] = screen
+        local spaces = opts.spaces or { id * 100 + 1 }
+        self.spacesByScreen[screen._uuid] = spaces
+        self.activeSpace[screen._uuid] = spaces[1]
+        return screen
+    end
+
+    local function screenForFrame(frame)
+        local best, bestArea = nil, 0
+        for _, s in ipairs(world.screens) do
+            local a = overlapArea(frame, s._frame)
+            if a > bestArea then best, bestArea = s, a end
+        end
+        return best
+    end
+
+    ----------------------------------------------------------------------------
+    -- Apps and windows
+    ----------------------------------------------------------------------------
+
+    local function isOnScreen(w)
+        if w.dead or w.minimized or w.inactiveTab or w.app.hidden then return false end
+        if w.space == nil then return true end
+        local screen = screenForFrame(w._frame)
+        return screen ~= nil and world.activeSpace[screen._uuid] == w.space
+    end
+    world.isOnScreen = isOnScreen
+
+    function world:addApp(opts)
+        local pid = opts.pid or self.nextPid
+        self.nextPid = math.max(self.nextPid, pid) + 1
+        local app = { _pid = pid, _name = opts.name or ("App" .. pid), _bundleID = opts.bundleID,
+            hidden = opts.hidden or false, wins = {}, menuSelections = {} }
+        function app:pid() return self._pid end
+        function app:name() return self._name end
+        function app:bundleID() return self._bundleID end
+        function app:isHidden() return self.hidden end
+        function app:isRunning() return true end
+        function app:kind() return 1 end
+        function app:allWindows()
+            local out = {}
+            for _, w in ipairs(self.wins) do
+                if not w.dead and not w.inactiveTab then out[#out + 1] = w end
+            end
+            return out
+        end
+        function app:visibleWindows()
+            local out = {}
+            for _, w in ipairs(self:allWindows()) do if not w.minimized then out[#out + 1] = w end end
+            return out
+        end
+        function app:focusedWindow()
+            if world.focused and world.focused.app == self then return world.focused end
+            return nil
+        end
+        function app:mainWindow() return self:focusedWindow() or self:allWindows()[1] end
+        function app:selectMenuItem(path)
+            self.menuSelections[#self.menuSelections + 1] = table.concat(path, " > ")
+            return true
+        end
+        function app:activate() world.frontApp = self; return true end
+        self.apps[pid] = app
+        self.appList[#self.appList + 1] = app
+        if opts.bundleID then self.installed[opts.bundleID] = "/Applications/" .. app._name .. ".app" end
+        return app
+    end
+
+    local function ax(w, name)
+        world.ax = world.ax + 1
+        if w.dead then error("AX: window is gone (" .. name .. ")") end
+    end
+
+    function world:addWindow(opts)
+        local id = opts.id or self.nextWid
+        self.nextWid = math.max(self.nextWid, id) + 1
+        local w = {
+            _id = id, app = opts.app, _title = opts.title or "", _frame = copyRect(opts.frame),
+            subroleValue = opts.subrole or "AXStandardWindow", minimized = opts.minimized or false,
+            inactiveTab = opts.inactiveTab or false, layer = opts.layer or 0, space = opts.space,
+            dead = false, focusCount = 0, raiseCount = 0,
+        }
+        function w:id() return self._id end                -- local lookup, not an AX round trip
+        function w:application() return self.app end      -- by PID, not an AX round trip
+        function w:frame() ax(self, "frame"); return copyRect(self._frame) end
+        function w:title() ax(self, "title"); return self._title end
+        function w:subrole() ax(self, "subrole"); return self.subroleValue end
+        function w:isStandard() ax(self, "isStandard"); return self.subroleValue == "AXStandardWindow" end
+        function w:isMinimized() ax(self, "isMinimized"); return self.minimized end
+        function w:isVisible() ax(self, "isVisible"); return not self.minimized and not self.app.hidden end
+        function w:isFullScreen() ax(self, "isFullScreen"); return false end
+        function w:screen() ax(self, "screen"); return screenForFrame(self._frame) end
+        function w:focus()
+            ax(self, "focus")
+            self.focusCount = self.focusCount + 1
+            world.focused = self
+            world.frontApp = self.app
+            return self
+        end
+        function w:raise() ax(self, "raise"); self.raiseCount = self.raiseCount + 1; return self end
+        w.app.wins[#w.app.wins + 1] = w
+        table.insert(self.windows, 1, w) -- newest is frontmost
+        return w
+    end
+
+    ----------------------------------------------------------------------------
+    -- Input and drawing
+    ----------------------------------------------------------------------------
+
+    --- Deliver a key event to running event taps (in creation order). Returns true
+    --- if a tap consumed it; otherwise runs a matching hotkey, like the real system.
+    function world:key(opts)
+        local types = hs.eventtap.event.types
+        local event = {
+            _type = opts.type or types.keyDown,
+            _code = opts.code or KEYCODES[opts.key or ""] or -1,
+            _chars = opts.chars or (opts.key and #opts.key == 1 and opts.key) or "",
+            _flags = opts.flags or {},
+            _autorepeat = opts.autorepeat and 1 or 0,
+        }
+        function event:getType() return self._type end
+        function event:getKeyCode() return self._code end
+        function event:getCharacters() return self._chars end
+        function event:getFlags() return self._flags end
+        function event:getProperty(prop)
+            if prop == hs.eventtap.event.properties.keyboardEventAutorepeat then return self._autorepeat end
+            return 0
+        end
+        for _, tap in ipairs(self.taps) do
+            if tap.running and tap.fn(event) == true then return true end
+        end
+        if event._type == types.keyDown and opts.key then
+            self:press(opts.key)
+        end
+        return false
+    end
+
+    --- Fire the active hotkey bound to `key` (as if pressed, bypassing taps).
+    function world:press(key)
+        for i = #self.hotkeys, 1, -1 do
+            local hk = self.hotkeys[i]
+            if not hk.deleted and hk.key == key then
+                hk.fn()
+                return true
+            end
+        end
+        return false
+    end
+
+    function world:liveCanvases()
+        local out = {}
+        for _, c in ipairs(self.canvases) do
+            if not c.deleted then out[#out + 1] = c end
+        end
+        return out
+    end
+
+    ----------------------------------------------------------------------------
+    -- The `hs` table
+    ----------------------------------------------------------------------------
+
+    local function logger()
+        local l = { level = "warning", messages = {} }
+        for _, name in ipairs({ "d", "i", "w", "e", "f", "v", "df", "if", "wf", "ef", "vf" }) do
+            l[name] = function(...) l.messages[#l.messages + 1] = table.concat({ ... }, " ") end
+        end
+        function l.setLogLevel(lvl) l.level = lvl end
+        function l.getLogLevel() return l.level end
+        return l
+    end
+
+    local function stubWatcher()
+        return { new = function(fn)
+            local w = { fn = fn, isRunning = false }
+            function w:start() self.isRunning = true; return self end
+            function w:stop() self.isRunning = false; return self end
+            return w
+        end }
+    end
+
+    local hs = {}
+    hs.logger = { new = function() return logger() end }
+    hs.host = { interfaceStyle = function() return world.interfaceStyle or "Dark" end }
+    hs.accessibilityState = function() return true end
+    hs.alert = { show = function(msg) world.alerts[#world.alerts + 1] = msg end }
+    hs.execute = function(cmd) world.lastExecute = cmd; return world.executeResult, true end
+    hs.geometry = { rect = function(x, y, w, h) return { x = x, y = y, w = w, h = h } end }
+    hs.keycodes = { map = {} }
+    for name, code in pairs(KEYCODES) do hs.keycodes.map[name] = code end
+
+    hs.timer = {
+        doAfter = function(sec, fn) return newTimer(sec, fn, false):start() end,
+        doEvery = function(sec, fn) return newTimer(sec, fn, true):start() end,
+        new = function(interval, fn) return newTimer(interval, fn, true) end,
+        secondsSinceEpoch = function() return world.clock end,
+        absoluteTime = function() return math.floor(world.clock * 1e9) end,
+        usleep = function() end,
+    }
+
+    hs.drawing = {
+        getTextDrawingSize = function(text, style)
+            world.textMeasures = world.textMeasures + 1
+            local size = (type(style) == "table" and (style.size or (type(style.font) == "table" and style.font.size))) or 14
+            local chars = utf8.len(text)
+            if not chars then
+                world.invalidUtf8 = (world.invalidUtf8 or 0) + 1
+                chars = #text
+            end
+            return { w = chars * size * 0.5, h = size * 1.2 }
+        end,
+    }
+
+    hs.canvas = {
+        windowLevels = { overlay = 102 },
+        windowBehaviors = { canJoinAllSpaces = 1, stationary = 16 },
+        new = function(frame)
+            local c = { _frame = copyRect(frame), elements = {}, visible = false, deleted = false }
+            function c:level(l) if l then self._level = l end; return self end
+            function c:alpha(a) if a then self._alpha = a end; return self end
+            function c:show() self.visible = true; return self end
+            function c:hide() self.visible = false; return self end
+            function c:delete() self.deleted = true; self.visible = false end
+            function c:frame(f) if f then self._frame = copyRect(f); return self end; return self._frame end
+            function c:appendElements(...)
+                for _, e in ipairs({ ... }) do self.elements[#self.elements + 1] = e end
+                return self
+            end
+            function c:replaceElements(defs) self.elements = defs; return self end
+            function c:behaviorByLabels() return self end
+            function c:clickPassthrough() return self end
+            world.canvases[#world.canvases + 1] = c
+            return c
+        end,
+    }
+
+    hs.screen = {
+        allScreens = function() return world.screens end,
+        mainScreen = function() return world.screens[1] end,
+        find = function(hint)
+            if type(hint) == "number" then
+                for _, s in ipairs(world.screens) do if s._id == hint then return s end end
+                return nil
+            elseif type(hint) == "string" then
+                for _, s in ipairs(world.screens) do if s._name == hint then return s end end
+                return nil
+            elseif type(hint) == "table" then
+                return screenForFrame(hint)
+            end
+        end,
+        watcher = stubWatcher(),
+    }
+
+    hs.application = {
+        applicationForPID = function(pid) return world.apps[pid] end,
+        frontmostApplication = function() return world.frontApp or (world.focused and world.focused.app) end,
+        runningApplications = function() return world.appList end,
+        get = function(hint)
+            for _, a in ipairs(world.appList) do
+                if a._bundleID == hint or a._name == hint then return a end
+            end
+        end,
+        pathForBundleID = function(bid) return world.installed[bid] end,
+        infoForBundlePath = function(path) return world.bundleInfo and world.bundleInfo[path] end,
+        watcher = { new = stubWatcher().new, terminated = 2, launched = 1, activated = 5 },
+    }
+
+    hs.window = {
+        animationDuration = 0.2,
+        list = function(all)
+            assert(all == true, "spoons must request the full on-screen list: hs.window.list(true)")
+            local out = {}
+            for _, w in ipairs(world.windows) do
+                if isOnScreen(w) then
+                    out[#out + 1] = { kCGWindowOwnerPID = w.app._pid, kCGWindowNumber = w._id,
+                        kCGWindowLayer = w.layer, kCGWindowIsOnscreen = true }
+                end
+            end
+            for _, entry in ipairs(world.extraWindowList) do out[#out + 1] = entry end
+            return out
+        end,
+        frontmostWindow = function() return world.focused end,
+        focusedWindow = function() return world.focused end,
+        allWindows = function()
+            local out = {}
+            for _, a in ipairs(world.appList) do
+                for _, w in ipairs(a:allWindows()) do out[#out + 1] = w end
+            end
+            return out
+        end,
+        filter = {},
+    }
+    setmetatable(hs.window.filter, { __index = function(_, k)
+        if k == "defaultCurrentSpace" then
+            return { getWindows = function()
+                if world.filterWindows then return world.filterWindows end
+                return hs.window.allWindows()
+            end }
+        end
+    end })
+
+    hs.spaces = {
+        focusedSpace = function()
+            local front = world.focused and screenForFrame(world.focused._frame) or world.screens[1]
+            return front and world.activeSpace[front._uuid]
+        end,
+        allSpaces = function() return world.spacesByScreen end,
+        activeSpaceOnScreen = function(screen)
+            screen = screen or world.screens[1]
+            if type(screen) == "string" then return world.activeSpace[screen] end
+            return world.activeSpace[screen._uuid]
+        end,
+        spacesForScreen = function(screen) return world.spacesByScreen[(screen or world.screens[1])._uuid] end,
+        gotoSpace = function(sid)
+            world.gotoCalls = (world.gotoCalls or 0) + 1
+            for uuid, spaces in pairs(world.spacesByScreen) do
+                for _, s in ipairs(spaces) do
+                    if s == sid then world.activeSpace[uuid] = sid; return true end
+                end
+            end
+            error("no such space " .. tostring(sid))
+        end,
+        windowSpaces = function(w)
+            if w.space then return { w.space } end
+            local screen = screenForFrame(w._frame)
+            return { screen and world.activeSpace[screen._uuid] }
+        end,
+        spaceType = function() return "user" end,
+        moveWindowToSpace = function(w, sid) w.space = sid; return true end,
+        windowsForSpace = function() return {} end,
+        spaceDisplay = function() return world.screens[1] and world.screens[1]._uuid end,
+        watcher = stubWatcher(),
+    }
+
+    hs.hotkey = {
+        bind = function(mods, key, fn)
+            local hk = { mods = mods, key = key, fn = fn, deleted = false }
+            function hk:delete() self.deleted = true end
+            function hk:enable() return self end
+            function hk:disable() return self end
+            world.hotkeys[#world.hotkeys + 1] = hk
+            return hk
+        end,
+    }
+
+    hs.eventtap = {
+        event = {
+            types = { keyDown = 10, keyUp = 11, flagsChanged = 12 },
+            properties = { keyboardEventAutorepeat = 8 },
+        },
+        new = function(types, fn)
+            local tap = { types = types, fn = fn, running = false }
+            function tap:start() self.running = true; return self end
+            function tap:stop() self.running = false; return self end
+            function tap:isEnabled() return self.running end
+            world.taps[#world.taps + 1] = tap
+            return tap
+        end,
+        keyStroke = function() end,
+    }
+
+    hs.notify = {
+        defaultNotificationSound = "default",
+        new = function(_, attrs)
+            local n = { attrs = attrs }
+            function n:send() world.notifications[#world.notifications + 1] = self; return self end
+            function n:withdraw() self.withdrawn = true; return self end
+            return n
+        end,
+    }
+
+    hs.task = { new = function() return { start = function(self) return self end } end }
+
+    hs.spoons = {
+        bindHotkeysToSpec = function(spec, mapping)
+            for name, map in pairs(mapping) do
+                hs.hotkey.bind(map[1], map[2], spec[name])
+            end
+        end,
+    }
+
+    _G.hs = hs
+    world.hs = hs
+    return world
+end
+
+return M

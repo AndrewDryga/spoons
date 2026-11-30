@@ -37,7 +37,6 @@ build/
 dist/
 
 # Development
-.luacheckrc
 .luacov
 luacov.*.out
 

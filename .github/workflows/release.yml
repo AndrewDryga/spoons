@@ -12,7 +12,11 @@ on:
         type: string
 
 jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
   build-and-release:
+    needs: test
     runs-on: ubuntu-latest
 
     permissions:
