@@ -66,7 +66,22 @@ function M.new()
         executeResult = "",
         nextPid = 100,
         nextWid = 1,
+        -- Mission Control, timed as measured on macOS 15 (see shared/spaces.lua): its
+        -- Spaces bar shows up in the Dock's AX tree `mcAxDelay` after opening, but a
+        -- click only switches once the opening animation (`mcOpenAnimation`) is over;
+        -- an earlier click closes it on the current Space. Closing takes
+        -- `mcCloseAnimation`. `toggledMidAnimation` counts toggles while it was still
+        -- animating (that can leave a display black on real macOS).
+        mc = { ax = false, windows = false, opens = 0, toggles = 0, clicks = 0, earlyClicks = 0,
+            toggledMidAnimation = 0, generation = 0 },
+        mcAxDelay = 0.05,
+        mcOpenAnimation = 0.265,
+        mcCloseAnimation = 0.28,
     }
+
+    -- A fresh Hammerspoon has no Space switch in flight (shared/spaces.lua keeps its
+    -- cross-spoon lock in package.loaded, which outlives a mock world).
+    package.loaded["spoons.shared.spaces.lock"] = nil
 
     ----------------------------------------------------------------------------
     -- Clock and timers
@@ -493,6 +508,7 @@ function M.new()
             for _, a in ipairs(world.appList) do
                 if a._bundleID == hint or a._name == hint then return a end
             end
+            if hint == "com.apple.dock" then return world.dock end
         end,
         pathForBundleID = function(bid) return world.installed[bid] end,
         infoForBundlePath = function(path) return world.bundleInfo and world.bundleInfo[path] end,
@@ -512,6 +528,10 @@ function M.new()
                 end
             end
             for _, entry in ipairs(world.extraWindowList) do out[#out + 1] = entry end
+            if world.mc.windows then -- Mission Control's full-screen window (macOS 15)
+                out[#out + 1] = { kCGWindowOwnerPID = world.dock._pid, kCGWindowOwnerName = "Dock",
+                    kCGWindowNumber = 1, kCGWindowLayer = 18, kCGWindowIsOnscreen = true }
+            end
             return out
         end,
         frontmostWindow = function() return world.focused end,
@@ -544,7 +564,131 @@ function M.new()
         end
     end })
 
+    -- Show Space `sid` on its screen, the way macOS does after any switch. Returns
+    -- false if no screen has that Space.
+    local function switchSpace(sid)
+        for uuid, spaces in pairs(world.spacesByScreen) do
+            for _, s in ipairs(spaces) do
+                if s == sid then
+                    world.activeSpace[uuid] = sid
+                    -- macOS puts its own most-recently-used window on that Space in
+                    -- front a moment after the switch, possibly over ours.
+                    -- The window is chosen at switch time (its most recently used
+                    -- window there), so a focus we set in between can be overridden.
+                    if world.macosRefocusDelay then
+                        local target
+                        for _, w in ipairs(world.mru or {}) do
+                            if w.space == sid and w ~= world.focused then target = w break end
+                        end
+                        if target then
+                            hs.timer.doAfter(world.macosRefocusDelay, function()
+                                if world.activeSpace[uuid] ~= sid then return end
+                                if world.focused ~= target then
+                                    world.macosRefocuses = (world.macosRefocuses or 0) + 1
+                                end
+                                world.focused = target
+                            end)
+                        end
+                    end
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    ----------------------------------------------------------------------------
+    -- Mission Control (owned by the Dock, driven through AX like on macOS 15)
+    ----------------------------------------------------------------------------
+
+    world.dock = { _pid = 1, _bundleID = "com.apple.dock", _name = "Dock" }
+    function world.dock:pid() return self._pid end
+    function world.dock:bundleID() return self._bundleID end
+    function world.dock:name() return self._name end
+
+    local function mcOpen()
+        local mc = world.mc
+        mc.generation = mc.generation + 1
+        local gen = mc.generation
+        mc.windows, mc.openedAt, mc.opens = true, world.clock, mc.opens + 1
+        hs.timer.doAfter(world.mcAxDelay, function()
+            if mc.generation == gen then mc.ax = true end
+        end)
+    end
+
+    -- Close: the AX tree goes `axFor` seconds in, the Space changes (if a click chose
+    -- one) at the end of the animation, and the windows go just after.
+    local function mcClose(axFor, toSpace)
+        local mc = world.mc
+        mc.generation = mc.generation + 1
+        local gen = mc.generation
+        local d = world.mcCloseAnimation
+        if axFor <= 0 then mc.ax = false else
+            hs.timer.doAfter(axFor, function() if mc.generation == gen then mc.ax = false end end)
+        end
+        hs.timer.doAfter(d, function()
+            if mc.generation == gen and toSpace then switchSpace(toSpace) end
+        end)
+        hs.timer.doAfter(d + 0.01, function()
+            if mc.generation == gen then mc.windows, mc.closedAt = false, world.clock end
+        end)
+    end
+
+    local function mcClick(sid)
+        local mc = world.mc
+        if not mc.ax then return false end -- stale button: Mission Control has gone
+        mc.clicks, mc.lastClickAfter = mc.clicks + 1, world.clock - mc.openedAt
+        local early = mc.lastClickAfter < world.mcOpenAnimation - 1e-9
+        if early then mc.earlyClicks = mc.earlyClicks + 1 end
+        mcClose(world.mcCloseAnimation - 0.01, (not early) and sid or nil)
+        return true
+    end
+
+    local function axElement(attrs, kids, onPress)
+        local el = { attrs = attrs or {}, kids = kids or {} }
+        function el:attributeValue(name)
+            if name == "AXChildren" then return self.kids end
+            return self.attrs[name]
+        end
+        function el:performAction(action)
+            if action == "AXPress" and onPress and onPress() then return self end
+            return nil, "action failed"
+        end
+        return el
+    end
+
+    hs.axuielement = {
+        applicationElement = function(app)
+            assert(app ~= nil, "applicationElement needs an application")
+            if app ~= world.dock or not world.mc.ax then
+                return axElement({}, { axElement({ AXIdentifier = "dock-items" }) })
+            end
+            world.mc.axReads = (world.mc.axReads or 0) + 1
+            local displays = {}
+            for _, s in ipairs(world.screens) do
+                local buttons = {}
+                for _, sid in ipairs(world.spacesByScreen[s._uuid] or {}) do
+                    buttons[#buttons + 1] = axElement({ AXDescription = "Space " .. sid }, {}, function() return mcClick(sid) end)
+                end
+                local bar = axElement({ AXIdentifier = "mc.spaces" }, {
+                    axElement({ AXIdentifier = "mc.spaces.list" }, buttons),
+                    axElement({ AXIdentifier = "mc.spaces.add" }),
+                })
+                displays[#displays + 1] = axElement({ AXIdentifier = "mc.display", AXDisplayID = s._id },
+                    { axElement({ AXIdentifier = "mc.windows" }), bar })
+            end
+            return axElement({}, { axElement({ AXIdentifier = "mc" }, displays) })
+        end,
+    }
+
     hs.spaces = {
+        toggleMissionControl = function()
+            local mc = world.mc
+            mc.toggles = mc.toggles + 1
+            if mc.windows and not mc.ax then mc.toggledMidAnimation = mc.toggledMidAnimation + 1 end
+            if mc.windows then mcClose(0, nil) else mcOpen() end
+        end,
+        screensHaveSeparateSpaces = function() return true end,
         focusedSpace = function()
             local front = world.focused and screenForFrame(world.focused._frame) or world.screens[1]
             return front and world.activeSpace[front._uuid]
@@ -556,35 +700,10 @@ function M.new()
             return world.activeSpace[screen._uuid]
         end,
         spacesForScreen = function(screen) return world.spacesByScreen[(screen or world.screens[1])._uuid] end,
+        -- Hammerspoon 1's blocking switch: returns once it has clicked (instant here).
         gotoSpace = function(sid)
             world.gotoCalls = (world.gotoCalls or 0) + 1
-            for uuid, spaces in pairs(world.spacesByScreen) do
-                for _, s in ipairs(spaces) do
-                    if s == sid then
-                        world.activeSpace[uuid] = sid
-                        -- macOS puts its own most-recently-used window on that Space in
-                        -- front a moment after the switch, possibly over ours.
-                        -- The window is chosen at switch time (its most recently used
-                        -- window there), so a focus we set in between can be overridden.
-                        if world.macosRefocusDelay then
-                            local target
-                            for _, w in ipairs(world.mru or {}) do
-                                if w.space == sid and w ~= world.focused then target = w break end
-                            end
-                            if target then
-                                hs.timer.doAfter(world.macosRefocusDelay, function()
-                                    if world.activeSpace[uuid] ~= sid then return end
-                                    if world.focused ~= target then
-                                        world.macosRefocuses = (world.macosRefocuses or 0) + 1
-                                    end
-                                    world.focused = target
-                                end)
-                            end
-                        end
-                        return true
-                    end
-                end
-            end
+            if switchSpace(sid) then return true end
             error("no such space " .. tostring(sid))
         end,
         windowSpaces = function(w)

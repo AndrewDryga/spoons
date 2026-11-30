@@ -100,10 +100,28 @@
       },
       {
         "def": "WindowCycle.spaceHopDelay",
-        "desc": "Delay after space switch in seconds",
-        "doc": "Delay after space switch in seconds before continuing to cycle (default: 0.1)",
+        "desc": "Minimum settle floor after a Space hop, in seconds",
+        "doc": "Minimum settle floor after a Space hop, in seconds (default: 0, fully event-driven)",
         "name": "spaceHopDelay",
         "signature": "WindowCycle.spaceHopDelay",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "WindowCycle.fastSpaceSwitch",
+        "desc": "Switch Spaces without blocking Hammerspoon",
+        "doc": "Switch Spaces through Mission Control without blocking Hammerspoon (default: true). Set to false to use hs.spaces.gotoSpace, which freezes Hammerspoon for about 0.5 s per hop.",
+        "name": "fastSpaceSwitch",
+        "signature": "WindowCycle.fastSpaceSwitch",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "WindowCycle.missionControlSettle",
+        "desc": "Seconds Mission Control needs to finish opening before a click",
+        "doc": "Seconds Mission Control needs to finish opening before it accepts a click (default: 0.35). Raise it if Space hops fall back to hs.spaces.gotoSpace.",
+        "name": "missionControlSettle",
+        "signature": "WindowCycle.missionControlSettle",
         "stripped_doc": "",
         "type": "Variable"
       },
@@ -118,7 +136,7 @@
       }
     ],
     "desc": "Window/Space Cycler — Snappy & Production-Ready",
-    "doc": "Window/Space Cycler — Snappy & Production-Ready\n\nThis Spoon provides fast window cycling with automatic space switching when reaching\nspace boundaries. Windows are ordered left-to-right, top-to-bottom for intuitive navigation.\n\nDownload: [https://github.com/AndrewDryga/spoons/raw/main/WindowCycle.spoon.zip](https://github.com/AndrewDryga/spoons/raw/main/WindowCycle.spoon.zip)\n\nFeatures:\n * Smart window ordering based on position (left-to-right, top-to-bottom)\n * Automatic space switching at boundaries\n * Debounced input to prevent accidental rapid switching\n * Window filtering to skip minimized and hidden windows\n * Seamless space wrapping for continuous navigation\n\nExample configuration:\n```lua\nhs.loadSpoon(\"WindowCycle\")\n\n-- Customize timing (optional)\nspoon.WindowCycle.debounceMs = 70        -- Debounce delay (milliseconds)\nspoon.WindowCycle.spaceHopDelay = 0.1    -- Delay after space switch (seconds)\n\n-- Bind hotkeys\nspoon.WindowCycle:bindHotkeys({\n    prev = {{\"cmd\", \"alt\"}, \"left\"},\n    next = {{\"cmd\", \"alt\"}, \"right\"}\n})\n\nspoon.WindowCycle:start()\n```\n\nAlt-Tab Style Example:\n```lua\n-- Windows/Linux-style Alt-Tab\nspoon.WindowCycle:bindHotkeys({\n    next = {{\"alt\"}, \"tab\"},\n    prev = {{\"alt\", \"shift\"}, \"tab\"}\n})\n```",
+    "doc": "Window/Space Cycler — Snappy & Production-Ready\n\nThis Spoon provides fast window cycling with automatic space switching when reaching\nspace boundaries. Windows are ordered left-to-right, top-to-bottom for intuitive navigation.\n\nDownload: [https://github.com/AndrewDryga/spoons/raw/main/WindowCycle.spoon.zip](https://github.com/AndrewDryga/spoons/raw/main/WindowCycle.spoon.zip)\n\nFeatures:\n * Smart window ordering based on position (left-to-right, top-to-bottom)\n * Automatic space switching at boundaries\n * Debounced input to prevent accidental rapid switching\n * Window filtering to skip minimized and hidden windows\n * Seamless space wrapping for continuous navigation\n\nExample configuration:\n```lua\nhs.loadSpoon(\"WindowCycle\")\n\n-- Customize timing (optional)\nspoon.WindowCycle.debounceMs = 70        -- Debounce delay (milliseconds)\nspoon.WindowCycle.spaceHopDelay = 0      -- Min settle floor after a Space hop (seconds)\n\n-- Bind hotkeys\nspoon.WindowCycle:bindHotkeys({\n    prev = {{\"cmd\", \"alt\"}, \"left\"},\n    next = {{\"cmd\", \"alt\"}, \"right\"}\n})\n\nspoon.WindowCycle:start()\n```\n\nAlt-Tab Style Example:\n```lua\n-- Windows/Linux-style Alt-Tab\nspoon.WindowCycle:bindHotkeys({\n    next = {{\"alt\"}, \"tab\"},\n    prev = {{\"alt\", \"shift\"}, \"tab\"}\n})\n```",
     "items": [
       {
         "def": "WindowCycle:init()",
@@ -211,10 +229,28 @@
       },
       {
         "def": "WindowCycle.spaceHopDelay",
-        "desc": "Delay after space switch in seconds",
-        "doc": "Delay after space switch in seconds before continuing to cycle (default: 0.1)",
+        "desc": "Minimum settle floor after a Space hop, in seconds",
+        "doc": "Minimum settle floor after a Space hop, in seconds (default: 0, fully event-driven)",
         "name": "spaceHopDelay",
         "signature": "WindowCycle.spaceHopDelay",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "WindowCycle.fastSpaceSwitch",
+        "desc": "Switch Spaces without blocking Hammerspoon",
+        "doc": "Switch Spaces through Mission Control without blocking Hammerspoon (default: true). Set to false to use hs.spaces.gotoSpace, which freezes Hammerspoon for about 0.5 s per hop.",
+        "name": "fastSpaceSwitch",
+        "signature": "WindowCycle.fastSpaceSwitch",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "WindowCycle.missionControlSettle",
+        "desc": "Seconds Mission Control needs to finish opening before a click",
+        "doc": "Seconds Mission Control needs to finish opening before it accepts a click (default: 0.35). Raise it if Space hops fall back to hs.spaces.gotoSpace.",
+        "name": "missionControlSettle",
+        "signature": "WindowCycle.missionControlSettle",
         "stripped_doc": "",
         "type": "Variable"
       },

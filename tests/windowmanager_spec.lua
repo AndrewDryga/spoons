@@ -352,7 +352,8 @@ describe("WindowManager fullscreen layouts (macOS model)", function()
         end
         wins.Slack:focus() -- the user's last window on Space 1 (macOS returns to it)
         local spoon = loadSpoon(opts.spoon or "WindowManager")
-        spoon:configure({ notifications = false, debug = true, startup_delay = 1000, profiles = { ["Built-in"] = {
+        spoon:configure({ notifications = false, debug = true, startup_delay = 1000,
+            fast_space_switch = opts.fast_space_switch, profiles = { ["Built-in"] = {
             tiles = { ["Left"] = { anchor = "left", wPct = 0.5, hPct = 1 } },
             layouts = { LAPTOP, TILING_ONLY },
         } } }):start()
@@ -386,6 +387,52 @@ describe("WindowManager fullscreen layouts (macOS model)", function()
         eq(fullscreenOrder(world, wins), "Chrome Zed Ghostty")
         eq(world.ignoredFullscreen, nil, "every fullscreen request hit a frontmost window")
         truthy(when(world, "Layout 'Laptop' complete"), "layout completed")
+    end)
+
+    it("hops Spaces through Mission Control without the blocking hs.spaces.gotoSpace", function()
+        local world, spoon, wins = scenario()
+        spoon:apply_layout(LAPTOP)
+        world:advance(20)
+        truthy(world.mc.opens > 0, "switched Spaces")
+        eq(world.gotoCalls, nil)
+        eq(world.mc.earlyClicks, 0)
+        eq(world.mc.toggledMidAnimation, 0)
+        eq(fullscreenOrder(world, wins), "Chrome Zed Ghostty")
+        truthy(when(world, "Layout 'Laptop' complete"), "layout completed")
+    end)
+
+    it("uses hs.spaces.gotoSpace when fast_space_switch = false", function()
+        local world, spoon, wins = scenario({ fast_space_switch = false })
+        spoon:apply_layout(LAPTOP)
+        world:advance(20)
+        truthy((world.gotoCalls or 0) > 0, "switched with gotoSpace")
+        eq(world.mc.opens, 0)
+        eq(fullscreenOrder(world, wins), "Chrome Zed Ghostty")
+    end)
+
+    it("restarts an interrupted layout only after its Space switch has finished", function()
+        local world, spoon = scenario()
+        spoon:apply_layout(LAPTOP)
+        for _ = 1, 4000 do -- run until a Space switch has opened Mission Control
+            if world.mc.windows then break end
+            world:advance(0.005)
+        end
+        truthy(world.mc.windows, "a switch is in flight")
+        local opens = world.mc.opens
+        spoon:apply_layout(TILING_ONLY)
+        local closed
+        for _ = 1, 400 do -- the in-flight switch still finishes, closing Mission Control
+            world:advance(0.005)
+            if not world.mc.windows then closed = world.clock break end
+        end
+        truthy(closed, "Mission Control closed")
+        eq(world.mc.opens, opens, "Mission Control was not opened again meanwhile")
+        world:advance(10)
+        local restarted = when(world, "Applying layout 'Tiles'")
+        truthy(restarted and restarted >= closed - 0.005,
+            string.format("restarted at %s, Mission Control closed at %.3f", tostring(restarted), closed))
+        eq(world.mc.toggledMidAnimation, 0)
+        truthy(when(world, "Layout 'Tiles' complete"), "the new layout completed")
     end)
 
     -- After each hop back to Space 1, macOS puts its own most-recently-used window

@@ -84,27 +84,60 @@ describe("WindowCycle", function()
         local world, _, wins = setup({ twoSpaces = true })
         world.focused = wins[3]
         world:press("f19")
+        world:advance(1.5)
         eq(hs.spaces.activeSpaceOnScreen(), 2)
-        world:advance(0.5)
         eq(world.focused, wins.s2_1)
+        eq(world.mc.opens, 1, "switched through Mission Control")
+        eq(world.gotoCalls, nil, "without the blocking hs.spaces.gotoSpace")
     end)
 
     it("hops to the previous Space before the first window and focuses its last window", function()
         local world, _, wins = setup({ twoSpaces = true })
         world.focused = wins[1]
         world:press("f18")
+        world:advance(1.5)
         eq(hs.spaces.activeSpaceOnScreen(), 2) -- wraps from Space 1 to the last Space
-        world:advance(0.5)
         eq(world.focused, wins.s2_2)
     end)
 
-    it("ignores presses while a hop is settling", function()
+    it("returns from the keypress before the hop does any Mission Control work", function()
         local world, _, wins = setup({ twoSpaces = true })
         world.focused = wins[3]
         world:press("f19")
-        world.clock = world.clock + 0.1 -- past the throttle, but don't run hop timers
+        eq(world.mc.opens, 0)
+        eq(hs.spaces.activeSpaceOnScreen(), 1)
+    end)
+
+    it("ignores presses while a hop is switching", function()
+        local world, _, wins = setup({ twoSpaces = true })
+        world.focused = wins[3]
         world:press("f19")
+        world:advance(0.2) -- past the throttle; Mission Control is opening
+        world:press("f19")
+        world:advance(0.3) -- clicked; Mission Control is closing onto Space 2
+        world:press("f19")
+        world:advance(1.5)
+        eq(world.mc.opens, 1)
+        eq(world.focused, wins.s2_1)
+    end)
+
+    it("uses hs.spaces.gotoSpace when fastSpaceSwitch = false", function()
+        local world, _, wins = setup({ twoSpaces = true, config = { fastSpaceSwitch = false } })
+        world.focused = wins[3]
+        world:press("f19")
+        world:advance(1)
         eq(world.gotoCalls, 1)
+        eq(world.mc.opens, 0)
+        eq(world.focused, wins.s2_1)
+    end)
+
+    it("passes missionControlSettle to the switch", function()
+        local world, _, wins = setup({ twoSpaces = true, config = { missionControlSettle = 0.5 } })
+        world.focused = wins[3]
+        world:press("f19")
+        world:advance(2)
+        truthy(math.abs(world.mc.lastClickAfter - 0.5) < 0.03, "clicked after " .. tostring(world.mc.lastClickAfter))
+        eq(world.focused, wins.s2_1)
     end)
 
     it("hops away from an empty Space", function()
@@ -114,7 +147,7 @@ describe("WindowCycle", function()
         local w = world:addWindow{ app = app, title = "w", space = 2, frame = { x = 0, y = 30, w = 500, h = 500 } }
         loadSpoon("WindowCycle"):bindHotkeys({ prev = { {}, "f18" }, next = { {}, "f19" } }):start()
         world:press("f19")
-        world:advance(0.5)
+        world:advance(1.5)
         eq(world.focused, w)
     end)
 
@@ -124,7 +157,20 @@ describe("WindowCycle", function()
         world:press("f19")
         spoon:stop()
         eq(world:runningTimers(), 0)
+        eq(world.mc.opens, 0, "the switch never started")
         for _, hk in ipairs(world.hotkeys) do truthy(hk.deleted) end
+    end)
+
+    it("stop() mid-switch lets Mission Control finish but focuses nothing", function()
+        local world, spoon, wins = setup({ twoSpaces = true })
+        world.focused = wins[3]
+        world:press("f19")
+        world:advance(0.1) -- Mission Control is open
+        spoon:stop()
+        world:advance(2)
+        falsy(world.mc.windows, "Mission Control was not left open")
+        eq(world.focused, wins[3], "no window focused after stop()")
+        eq(world:runningTimers(), 0)
     end)
 
     it("makes at most ~2 AX calls per window per press", function()

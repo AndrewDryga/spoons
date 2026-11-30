@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
-# Copy shared/windows.lua into every spoon that uses it. Spoons ship as
+# Copy the shared modules into every spoon that uses them. Spoons ship as
 # self-contained zips, so each needs its own copy; tests fail if one drifts.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-for spoon in WindowCycle WindowQuickJump; do
-    cp shared/windows.lua "Spoons/${spoon}.spoon/windows.lua"
-    echo "synced Spoons/${spoon}.spoon/windows.lua"
-done
+sync() { # sync <module> <spoon>...
+    local module="$1"; shift
+    for spoon in "$@"; do
+        cp "shared/${module}" "Spoons/${spoon}.spoon/${module}"
+        echo "synced Spoons/${spoon}.spoon/${module}"
+    done
+}
+
+sync windows.lua WindowCycle WindowQuickJump
+sync spaces.lua WindowCycle WindowManager

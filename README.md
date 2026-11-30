@@ -132,6 +132,7 @@ Cycle through windows on the current space with automatic space switching at bou
 ### Features
 - **Smart ordering** based on window position (left-to-right, top-to-bottom)
 - **Space wrapping** automatically moves to adjacent spaces
+- **Non-blocking Space hops** keep Hammerspoon responsive while switching (see below)
 - **Debounced input** prevents accidental rapid switching
 - **Window filtering** skips minimized and hidden windows
 
@@ -143,6 +144,8 @@ hs.loadSpoon("WindowCycle")
 -- Customize timing (optional)
 spoon.WindowCycle.debounceMs = 70        -- Throttle window (ms): first press is instant, repeats are rate-limited
 spoon.WindowCycle.spaceHopDelay = 0      -- Min settle floor after a Space hop (s); 0 = fully event-driven
+spoon.WindowCycle.fastSpaceSwitch = true     -- false = use hs.spaces.gotoSpace (blocks ~0.5 s per hop)
+spoon.WindowCycle.missionControlSettle = 0.35 -- s Mission Control needs to finish opening before a click
 
 -- Bind hotkeys
 spoon.WindowCycle:bindHotkeys({
@@ -152,6 +155,21 @@ spoon.WindowCycle:bindHotkeys({
 
 spoon.WindowCycle:start()
 ```
+
+### How Space hops work
+
+macOS has no public API for switching Spaces, so Hammerspoon's `hs.spaces.gotoSpace`
+opens Mission Control and clicks the target desktop. It also busy-waits a fixed 0.3 s
+on Hammerspoon's main thread first, so hotkeys, event taps and timers all freeze for
+about half a second per hop. WindowCycle and WindowManager make the same click from
+timers instead (`shared/spaces.lua`). Measured on macOS 15, a hop lands at ~600 ms
+instead of ~800 ms, and Hammerspoon is blocked for at most ~100 ms.
+
+Mission Control ignores clicks until its opening animation has finished, and nothing
+observable marks that moment, so the click waits until `missionControlSettle` seconds
+have passed since opening. If a click is still ignored (on a slower Mac, say), the hop
+falls back to `hs.spaces.gotoSpace` and logs it at debug level. If that keeps
+happening, raise the value.
 
 ### Alt-Tab Style Example
 
@@ -233,6 +251,12 @@ spoon.WindowManager:configure({
     -- Profile used only when no other connected screen has one, so an external
     -- monitor's profile wins even while the laptop display is the primary one.
     defaultScreenName = "Built-in Retina Display",
+
+    -- Switch Spaces without blocking Hammerspoon (see "How Space hops work" under
+    -- WindowCycle). false = hs.spaces.gotoSpace. Raise the settle time if switches
+    -- fall back to it.
+    fast_space_switch = true,
+    mission_control_settle = 0.35,
 
     profiles = {
         ["Built-in Retina Display"] = {

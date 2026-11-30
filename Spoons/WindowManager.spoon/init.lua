@@ -9,7 +9,7 @@ obj.__index = obj
 
 -- Metadata
 obj.name = "WindowManager"
-obj.version = "1.3.0"
+obj.version = "1.4.0"
 obj.author = "Andrew Dryga"
 obj.homepage = "https://github.com/AndrewDryga/spoons"
 obj.license = "MIT - https://opensource.org/licenses/MIT"
@@ -18,6 +18,9 @@ obj.license = "MIT - https://opensource.org/licenses/MIT"
 -- Refactored version with improved robustness, timeout handling, and user experience
 ---@diagnostic disable-next-line: undefined-global, lowercase-global
 hs = hs or {}
+
+-- Non-blocking Space switching shared with WindowCycle (vendored copy of shared/spaces.lua).
+local Spaces = dofile(debug.getinfo(1, "S").source:match("^@(.*/)") .. "spaces.lua")
 
 local M = {}
 
@@ -45,6 +48,7 @@ local T = {
         HOP_POLL_INTERVAL = 0.02,
         HOP_SETTLE_DELAY = 0.2,
         HOP_MAX_RETRIES = 2,
+        SWITCH_IDLE_TIMEOUT = 2.0, -- max wait for an interrupted layout's Space switch to finish
     },
 
     -- Fullscreen operations
@@ -56,8 +60,8 @@ local T = {
         FOCUS_POLL_INTERVAL = 0.02,  -- while confirming that window really is frontmost
         FOCUS_TIMEOUT = 0.5,         -- then go fullscreen anyway, as the old fixed delay did
         FOCUS_RETRIES = 3,           -- re-focus if macOS puts its own window back in front
-        -- A fullscreen enter/exit animates for well under this. Space hops block until
-        -- their animation ends, so these are the only animations a layout can leave running.
+        -- A fullscreen enter/exit animates for well under this. An interrupted Space
+        -- switch is waited for separately (Spaces.busy() in M.apply_layout).
         ANIMATION_WINDOW = 1.0,
         EXIT_TIMEOUT = 1.2,
         EXIT_POLL_INTERVAL = 0.12,
@@ -714,39 +718,58 @@ local function goto_space_and_wait(space_id, callback, opts)
     -- Store operation ID for cancellation check
     local operation_id = state.current_operation_id
 
-    -- Initiate the space change
-    local ok, err = pcall(hs.spaces.gotoSpace, space_id)
-    if not ok then
-        Logger:error("Failed to initiate hop to space %s: %s", tostring(space_id), err)
-        if callback then callback(false) end
-        return
+    -- Poll until the screen shows the Space (the switch reports arrival already; this
+    -- keeps the cancellation check and the retries), then settle and call back.
+    local function wait_for_arrival()
+        pollUntil("space_hop", function()
+            -- Check if operation was cancelled
+            if operation_id and operation_id ~= state.current_operation_id then
+                return false
+            end
+            return arrived()
+        end, {
+            interval = T.SPACE.HOP_POLL_INTERVAL,
+            timeout = timeout,
+            retries = T.SPACE.HOP_MAX_RETRIES,
+        }, function(success, _)
+            if success then
+                Logger:debug("Successfully arrived at space %s", tostring(space_id))
+                hs.timer.doAfter(T.SPACE.HOP_SETTLE_DELAY, function()
+                    if callback then callback(true) end
+                end)
+            else
+                Logger:error("Failed to hop to space %s after retries", tostring(space_id))
+                if state.config and state.config.notifications then
+                    Notifier:showError("Space Navigation", "Could not switch to space " .. tostring(space_id))
+                end
+                if callback then callback(false) end
+            end
+        end)
     end
 
-    -- Poll for arrival
-    pollUntil("space_hop", function()
-        -- Check if operation was cancelled
-        if operation_id and operation_id ~= state.current_operation_id then
-            return false
-        end
-        return arrived()
-    end, {
-        interval = T.SPACE.HOP_POLL_INTERVAL,
-        timeout = timeout,
-        retries = T.SPACE.HOP_MAX_RETRIES,
-    }, function(success, _)
-        if success then
-            Logger:debug("Successfully arrived at space %s", tostring(space_id))
-            hs.timer.doAfter(T.SPACE.HOP_SETTLE_DELAY, function()
-                if callback then callback(true) end
-            end)
-        else
-            Logger:error("Failed to hop to space %s after retries", tostring(space_id))
+    -- Switch without blocking Hammerspoon (see spaces.lua). Tracked, so interrupting
+    -- the layout drops the callback; a switch that already opened Mission Control
+    -- still finishes its click, and the restarted layout waits for it (Spaces.busy()).
+    local cfg = state.config or {}
+    local switch_op = generate_operation_id()
+    local switch = Spaces.switchTo(space_id, {
+        screen = space_screen,
+        fast = cfg.fast_space_switch ~= false,
+        settle = cfg.mission_control_settle,
+        log = function(fmt, ...) Logger:debug(fmt, ...) end,
+    }, function(ok, info)
+        state.active_operations[switch_op] = nil
+        if not ok then
+            Logger:error("Failed to hop to space %s: %s", tostring(space_id), tostring(info.error))
             if state.config and state.config.notifications then
                 Notifier:showError("Space Navigation", "Could not switch to space " .. tostring(space_id))
             end
             if callback then callback(false) end
+            return
         end
+        wait_for_arrival()
     end)
+    track_operation(switch_op, function() switch.cancel() end)
 end
 
 --------------------------------------------------------------------------------
@@ -2040,23 +2063,35 @@ function M.apply_layout(layout)
         state.is_discovering_spaces = false
         -- Store the layout to apply after cleanup
         state._pending_layout = layout
-        -- Space hops block until their animation ends, so the only macOS animation
-        -- the cancelled layout can leave running is a fullscreen enter/exit. If none
-        -- started recently there is nothing to settle: restart right away. Otherwise
-        -- keep the settle delay that has always been used here.
+        -- The cancelled layout can leave two macOS animations running: a fullscreen
+        -- enter/exit, and a Space switch that already opened Mission Control (it
+        -- finishes its click so Mission Control isn't left open). If a fullscreen
+        -- transition started recently, keep the settle delay that has always been
+        -- used here; otherwise restart right away. Either way, wait for an in-flight
+        -- switch to finish first.
         local since = hs.timer.secondsSinceEpoch() - (state.last_transition_at or 0)
         local delay = (since < T.FULLSCREEN.ANIMATION_WINDOW) and T.UI.INTERRUPT_SETTLE_DELAY or 0
         Logger:debug("Restarting with '%s' in %.2fs (last fullscreen transition %.2fs ago)",
             layout.name or "unnamed", delay, since)
         if state.pending_layout_timer then state.pending_layout_timer:stop() end
-        state.pending_layout_timer = hs.timer.doAfter(delay, function()
+        local waited = 0
+        local function restart()
+            if Spaces.busy() and waited < T.SPACE.SWITCH_IDLE_TIMEOUT then
+                waited = waited + T.SPACE.HOP_POLL_INTERVAL
+                state.pending_layout_timer = hs.timer.doAfter(T.SPACE.HOP_POLL_INTERVAL, restart)
+                return
+            end
+            if waited > 0 then
+                Logger:debug("Waited %.2fs for the interrupted Space switch to finish", waited)
+            end
             state.pending_layout_timer = nil
             local pending = state._pending_layout
             state._pending_layout = nil
             if pending then
                 M.apply_layout(pending)
             end
-        end)
+        end
+        state.pending_layout_timer = hs.timer.doAfter(delay, restart)
         return
     end
 
@@ -2645,6 +2680,10 @@ end
 ---    * debug - boolean, enable debug logging (default: false)
 ---    * notifications - boolean, enable notifications (default: true)
 ---    * defaultScreenName - optional string, profile used only when no other connected screen has a profile
+---    * fast_space_switch - boolean, switch Spaces through Mission Control without blocking Hammerspoon
+---      (default: true); false uses hs.spaces.gotoSpace, which freezes Hammerspoon for ~0.5s per switch
+---    * mission_control_settle - number, seconds Mission Control needs to finish opening before it
+---      accepts a click (default: 0.35); raise it if switches fall back to hs.spaces.gotoSpace
 ---    * profiles - table of screen name to profile mappings, each profile contains:
 ---      * tiles - table of tile definitions with anchor, w/h or wPct/hPct
 ---      * layouts - array of layout definitions with:
