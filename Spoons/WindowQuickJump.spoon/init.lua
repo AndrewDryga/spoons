@@ -9,7 +9,7 @@ obj.__index = obj
 
 -- Metadata
 obj.name = "WindowQuickJump"
-obj.version = "1.1.0"
+obj.version = "1.1.1"
 obj.author = "Andrew Dryga"
 obj.homepage = "https://github.com/AndrewDryga/spoons"
 obj.license = "MIT - https://opensource.org/licenses/MIT"
@@ -26,6 +26,10 @@ local MIN_WINDOW_SIZE = 8      -- ignore tiny utility/HUD windows (px)
 local POSITION_TOLERANCE = 10  -- X band width (px) for left-to-right column grouping
 local RETRY_DELAY = 0.12       -- s, retry once when no windows are found yet (still loading)
 local DISMISS_TIMEOUT = 5      -- s, auto-dismiss the overlay so it can never get stuck
+-- Highest window-server layer that holds app windows: normal (0), floating (3) and
+-- modal-panel (8) windows sit below the Dock (20); the Dock, menu bar, status items,
+-- popups and overlays sit above it. Keeps AX calls to apps that own real windows.
+local MAX_APP_WINDOW_LAYER = 19
 
 -- Badge geometry
 local BADGE_GAP = 6
@@ -236,8 +240,46 @@ local function getFocusedScreen()
     return (frontWindow and frontWindow:screen()) or hs.screen.mainScreen()
 end
 
--- Shared filter for the current Space (never rebuilt per call — that would be slow).
-local windowFilter = hs.window.filter.defaultCurrentSpace
+-- Windows that are on screen right now, read live from the window server.
+--
+-- We deliberately don't use hs.window.filter here: it caches each window's
+-- "in current Space" flag and refreshes it only on certain AX events. Apps with
+-- native macOS tabs (e.g. Ghostty with `macos-titlebar-style = tabs`) keep one
+-- NSWindow per tab and swap which one is on screen when you switch tabs, without
+-- emitting those events — so the filter ends up holding the hidden tab and
+-- missing the visible one. hs.window.list (CGWindowList, no AX) is always
+-- current; we resolve only those IDs, and only through the apps that own them.
+-- Returns nil if hs.window.list is unavailable so the caller can fall back.
+local function getOnScreenWindows()
+    if type(hs.window.list) ~= "function" then return nil end
+    local ok, list = pcall(hs.window.list, true) -- true = the full on-screen list
+    if not ok or type(list) ~= "table" then return nil end
+
+    local idsByPid = {}
+    for _, info in ipairs(list) do
+        local pid, id, layer = info.kCGWindowOwnerPID, info.kCGWindowNumber, info.kCGWindowLayer
+        if pid and id and type(layer) == "number" and layer >= 0 and layer <= MAX_APP_WINDOW_LAYER then
+            idsByPid[pid] = idsByPid[pid] or {}
+            idsByPid[pid][id] = true
+        end
+    end
+
+    local windows = {}
+    for pid, ids in pairs(idsByPid) do
+        local okApp, appWindows = pcall(function()
+            local app = hs.application.applicationForPID(pid)
+            return app and app:allWindows()
+        end)
+        if okApp and appWindows then
+            for _, window in ipairs(appWindows) do
+                if ids[window:id()] then
+                    windows[#windows + 1] = window
+                end
+            end
+        end
+    end
+    return windows
+end
 
 local function getWindowsOnCurrentSpace(screen)
     if not screen then return {} end
@@ -245,7 +287,12 @@ local function getWindowsOnCurrentSpace(screen)
     local windows = {}
     local screenId = screen:id()
 
-    local allWindows = windowFilter and windowFilter.getWindows and windowFilter:getWindows()
+    local allWindows = getOnScreenWindows()
+    if not allWindows then
+        -- Old Hammerspoon without hs.window.list: fall back to the (cached) filter.
+        local filter = hs.window.filter and hs.window.filter.defaultCurrentSpace
+        allWindows = filter and filter:getWindows()
+    end
     if allWindows then
         for _, window in ipairs(allWindows) do
             -- Guard against windows that died between enumeration and inspection.

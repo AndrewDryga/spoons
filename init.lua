@@ -12,16 +12,6 @@ print("")
 print("================ Started ================")
 print("")
 
--- Ignore macOS loginwindow in default window filters to silence wfilter warnings
-if hs and hs.window and hs.window.filter then
-    if hs.window.filter.default and hs.window.filter.default.setAppFilter then
-        hs.window.filter.default:setAppFilter('loginwindow', false)
-    end
-    if hs.window.filter.defaultCurrentSpace and hs.window.filter.defaultCurrentSpace.setAppFilter then
-        hs.window.filter.defaultCurrentSpace:setAppFilter('loginwindow', false)
-    end
-end
-
 -- Load WindowCycle Spoon (F18/F19 for cycling)
 hs.loadSpoon("WindowCycle")
 ---@diagnostic disable-next-line: undefined-global
