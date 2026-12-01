@@ -811,6 +811,17 @@ local function menubarIcon()
     return iconImage or nil
 end
 
+-- The title in the 12pt bold system font, like other apps' menu bar items
+-- (measured against them pixel for pixel). Its baseline sits half a point (one
+-- Retina pixel) lower than the status item's default, which centers the
+-- capitals on the icon and lines the text up with its neighbors.
+local TITLE_ATTRS = { font = { name = ".AppleSystemUIFontBold", size = 12 }, baselineOffset = -0.5 }
+local function menubarTitle(text)
+    if not (text and hs.styledtext and hs.styledtext.new) then return text end
+    local ok, styled = pcall(hs.styledtext.new, text, TITLE_ATTRS)
+    return (ok and styled) or text
+end
+
 local function updateMenubar()
     if not state.menubar then return end
     local text
@@ -821,7 +832,7 @@ local function updateMenubar()
     elseif state.status == "denied" or state.status == "error" then
         text = "⚠︎"
     end
-    pcall(function() state.menubar:setTitle(text) end)
+    pcall(function() state.menubar:setTitle(menubarTitle(text)) end)
     pcall(function()
         state.menubar:setTooltip(state.message or "Meetings")
     end)
