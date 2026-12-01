@@ -5,9 +5,11 @@
 [![Hammerspoon](https://img.shields.io/badge/Hammerspoon-1.1+-blue.svg)](http://www.hammerspoon.org/)
 [![macOS](https://img.shields.io/badge/macOS-15-green.svg)](https://www.apple.com/macos/)
 
-A collection of powerful mostly window management Spoons for [Hammerspoon](http://www.hammerspoon.org/), providing efficient keyboard-driven window control for macOS.
+[Hammerspoon](http://www.hammerspoon.org/) Spoons for macOS: keyboard-driven window
+control, meeting reminders with one-key join, and desk lighting that follows your
+keyboard. Each spoon is self-contained, so install only the ones you want.
 
-Warning! Large chucks of this repo (especially documentation) are vibe-coded, so don't be surprised if you find some crazy stuff.
+Warning! Large chunks of this repo (especially documentation) are vibe-coded, so don't be surprised if you find some crazy stuff.
 
 ## 🎯 Features
 
@@ -57,30 +59,45 @@ cp -r Spoons/*.spoon ~/.hammerspoon/Spoons/
 
 ## 🚀 Quick Start
 
-Add to your `~/.hammerspoon/init.lua`:
+Add the spoons you want to your `~/.hammerspoon/init.lua`:
 
 ```lua
--- Load all Spoons
+-- WindowQuickJump: Cmd+Alt+J labels every window; type a label to jump to it
 hs.loadSpoon("WindowQuickJump")
+spoon.WindowQuickJump:bindHotkeys({ toggle = {{"cmd", "alt"}, "j"} }):start()
+
+-- WindowCycle: Cmd+Alt+Left/Right walks through windows, then on to the next Space
 hs.loadSpoon("WindowCycle")
-hs.loadSpoon("WindowManager")
-
--- WindowQuickJump: Press Cmd+Alt+J to show window badges
-spoon.WindowQuickJump:bindHotkeys({
-    toggle = {{"cmd", "alt"}, "j"}
-}):start()
-
--- WindowCycle: Use Cmd+Alt+Arrow keys to cycle windows
 spoon.WindowCycle:bindHotkeys({
     prev = {{"cmd", "alt"}, "left"},
-    next = {{"cmd", "alt"}, "right"}
+    next = {{"cmd", "alt"}, "right"},
 }):start()
 
--- WindowManager: Advanced tiling (see configuration section)
+-- ShowKeyPresses: Ctrl+Alt+Cmd+K turns the keystroke overlay on and off
+hs.loadSpoon("ShowKeyPresses")
+spoon.ShowKeyPresses:bindHotkeys({ toggle = {{"ctrl", "alt", "cmd"}, "k"} })
+
+-- Meetings: menu bar countdown and reminder cards; Alt+Cmd+M joins the meeting
+hs.loadSpoon("Meetings")
+spoon.Meetings:bindHotkeys({
+    join   = {{"alt", "cmd"}, "m"},
+    agenda = {{"alt", "cmd"}, "a"},
+}):start()
+
+-- DeskLights: a Razer Chroma mat in your Dygma Defy's layer colors
+hs.loadSpoon("DeskLights")
+spoon.DeskLights:start()
+
+-- WindowManager: layouts per display (see its section for the configuration)
+hs.loadSpoon("WindowManager")
 spoon.WindowManager:configure({
     -- Your layout configuration here
 }):start()
 ```
+
+Every spoon follows the standard Spoon API (`:start()`, `:stop()`,
+`:bindHotkeys(mapping)`); set options before `:start()`. Each section below lists
+them all.
 
 ## WindowQuickJump
 https://github.com/user-attachments/assets/c9dde70d-4db0-4527-899e-182f6598ff78
@@ -392,7 +409,10 @@ key or sign-in to set up.
 ### Features
 - **Menu bar countdown**: `Standup · in 12m`, `● Standup · 18m left` while it runs,
   `Design review · 14:00` for later today; just an icon when your day is clear
-- **Agenda menu**: today, tomorrow and the next meetings of the week; click one to join
+- **Agenda menu**, a native macOS menu: today, tomorrow and the rest of the week in
+  calendar colors. The meeting you can join now sits on top with **Join**; each
+  meeting's submenu has its details, documents, **Copy Meeting Link** and
+  **Show in Calendar**
 - **Heads-up card** 5 minutes before, with **Join**; it hides itself after 20 seconds
 - **Start card** with a soft chime, which stays until you **Join**, **Snooze** or
   **Dismiss** (up to 10 minutes)
@@ -557,6 +577,8 @@ Enable debug logging:
 ```lua
 spoon.WindowQuickJump.logger.level = "debug" -- also logs how long each badge pass took
 spoon.WindowCycle.logger.level = "debug"
+spoon.Meetings.logger.level = "debug"        -- helper builds, joins and opened documents
+spoon.DeskLights.logger.level = "debug"      -- devices found, colors read, helper messages
 spoon.WindowManager:configure({ debug = true, --[[ ...rest of your config ]] })
 ```
 
@@ -569,7 +591,10 @@ running as your user execute Lua inside Hammerspoon.
 
 - [Hammerspoon](http://www.hammerspoon.org/) 1.1 or later (developed and tested on 1.1.1)
 - macOS 15 Sequoia (what the spoons are developed and tested on; older versions may work)
-- Accessibility permissions for Hammerspoon (System Preferences → Security & Privacy → Privacy → Accessibility)
+- Accessibility permission for Hammerspoon (System Settings → Privacy & Security → Accessibility)
+- Meetings and DeskLights build a small helper on their first start, which needs the
+  Xcode Command Line Tools (`xcode-select --install`). Meetings' helper asks for
+  calendar access; DeskLights uses Hammerspoon's Input Monitoring permission
 
 ## 🐛 Troubleshooting
 
@@ -588,16 +613,16 @@ running as your user execute Lua inside Hammerspoon.
 2. Full-screen apps may interfere with space switching
 3. Check Console.app for error messages
 
-## 📖 API Documentation
+### Meetings shows ⚠︎ in the menu bar
+Open its menu: the first row says what's wrong. **Allow Calendar Access…** opens the
+Privacy setting; a failed helper build names the command to run. A Google calendar
+shared with you that never shows up has to be ticked at
+[calendar.google.com/calendar/syncselect](https://calendar.google.com/calendar/syncselect)
+first.
 
-Each Spoon provides standard methods:
-
-- `:init()` - Initialize the Spoon
-- `:start()` - Start the Spoon
-- `:stop()` - Stop the Spoon
-- `:bindHotkeys(mapping)` - Bind keyboard shortcuts
-
-See individual Spoon sections above for specific configuration options.
+### The DeskLights mat doesn't change
+1. Quit Razer Synapse and OpenRGB: the spoon leaves the mat alone while they run
+2. Allow Input Monitoring for Hammerspoon if the spoon asks, then reload Hammerspoon
 
 ## 🧪 Development
 
@@ -620,14 +645,8 @@ scripts/test.sh windowcycle     # only spec files matching a filter
 
 ## 🤝 Contributing
 
-Contributions are welcome! Please feel free to submit a Pull Request.
-
-1. Fork the repository
-2. Create your feature branch (`git checkout -b feature/AmazingFeature`)
-3. Run `scripts/test.sh` and add a spec for your change
-4. Commit your changes (`git commit -m 'Add some AmazingFeature'`)
-5. Push to the branch (`git push origin feature/AmazingFeature`)
-6. Open a Pull Request
+Pull requests are welcome. Run `scripts/test.sh` and add a spec for your change
+(see Development above).
 
 ## 📄 License
 
