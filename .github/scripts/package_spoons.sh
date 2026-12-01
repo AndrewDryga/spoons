@@ -133,6 +133,9 @@ Lightweight keystroke visualizer — shows typed keys and shortcuts as overlay p
 ### Meetings.spoon
 Meeting reminders from macOS Calendar: menu bar countdown, reminder cards and one-key Join.
 
+### DeskLights.spoon
+A Razer Chroma mouse mat in sync with a Dygma keyboard's layer colors, and a notification light.
+
 ## Installation
 
 1. Download the desired .spoon.zip file

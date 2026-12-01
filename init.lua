@@ -75,6 +75,15 @@ spoon.Meetings:bindHotkeys({
     agenda = { { "alt", "cmd" }, "a" },
 }):start()
 
+-- Load DeskLights Spoon: the Razer mouse mat glows in the underglow color of the Dygma
+-- Defy's active layer, and doubles as a notification light:
+--   spoon.DeskLights:notify({ color = "#FF3B30", effect = "pulse", count = 3 })
+-- The keyboard is only read, never changed; Bazecor works as usual. The first start
+-- builds a small helper.
+hs.loadSpoon("DeskLights")
+---@diagnostic disable-next-line: undefined-global
+spoon.DeskLights:start()
+
 -- Declarative per-screen tiles/layouts and multiscreen orchestration
 local function printDisplays()
     local list = hs.screen.allScreens()

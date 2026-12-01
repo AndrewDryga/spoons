@@ -731,6 +731,7 @@ function M.new()
         watcher = stubWatcher(),
     }
 
+    world.modals = {}
     hs.hotkey = {
         bind = function(mods, key, fn)
             local hk = { mods = mods, key = key, fn = fn, deleted = false }
@@ -740,7 +741,28 @@ function M.new()
             world.hotkeys[#world.hotkeys + 1] = hk
             return hk
         end,
+        -- Modal: tests press a bound key with world:pressModal(key).
+        modal = { new = function()
+            local m = { bindings = {}, active = false, deleted = false }
+            function m:bind(_, key, pressed) self.bindings[key] = pressed; return self end
+            function m:enter() self.active = true; world.activeModal = self; return self end
+            function m:exit()
+                self.active = false
+                if world.activeModal == self then world.activeModal = nil end
+                return self
+            end
+            function m:delete() self:exit(); self.deleted = true end
+            world.modals[#world.modals + 1] = m
+            return m
+        end },
     }
+    function world:pressModal(key)
+        local modal = self.activeModal
+        if not modal then error("no modal is active") end
+        local fn = modal.bindings[key]
+        if not fn then error("modal has no binding for " .. key) end
+        fn()
+    end
 
     hs.eventtap = {
         event = {
@@ -800,12 +822,51 @@ function M.new()
 
     -- hs.task: commands are answered by world.commands[<basename of path>](args, task)
     -- returning exitCode, stdout, stderr; callbacks run on the next timer tick.
-    world.tasks, world.commands = {}, {}
-    hs.task = { new = function(path, callback, args)
-        local task = { path = path, args = args or {}, callback = callback }
+    -- Long-running tasks (world.services[<basename>](task) is set) keep running: tests
+    -- read what was written to them in task.input, call task:emit(stdout) to stream
+    -- output and task:exit(code) to end them.
+    world.tasks, world.commands, world.services = {}, {}, {}
+    hs.task = { new = function(path, callback, streamOrArgs, maybeArgs)
+        local stream, args = nil, streamOrArgs
+        if type(streamOrArgs) == "function" then stream, args = streamOrArgs, maybeArgs end
+        local task = { path = path, args = args or {}, callback = callback, stream = stream, input = {}, running = false }
+        -- Like Hammerspoon: input is written on a later turn, and a newer setInput()
+        -- before then replaces it (hs.task keeps one pending input).
+        function task:setInput(data)
+            if not self.running then error("task is not running") end
+            self.pendingInput = data
+            if not self.writeScheduled then
+                self.writeScheduled = true
+                hs.timer.doAfter(0, function()
+                    self.writeScheduled = false
+                    if self.pendingInput and self.running then self.input[#self.input + 1] = self.pendingInput end
+                    self.pendingInput = nil
+                end)
+            end
+            return self
+        end
+        function task:isRunning() return self.running end
+        function task:emit(stdout, stderr)
+            if self.running and self.stream then self.stream(self, stdout or "", stderr or "") end
+        end
+        function task:exit(code)
+            if not self.running then return end
+            self.running = false
+            if self.callback then self.callback(code or 0, "", "") end
+        end
+        function task:terminate()
+            self.terminated = true
+            self:exit(15)
+            return self
+        end
         function task:start()
             world.tasks[#world.tasks + 1] = self
             local name = path:match("([^/]+)$")
+            if world.services[name] then
+                self.running = true
+                world.services[name](self)
+                return self
+            end
             local handler = world.commands[name]
             hs.timer.doAfter(0, function()
                 local code, out, err = 0, "", ""
@@ -839,7 +900,8 @@ function M.new()
         return m
     end }
     hs.console = { clearConsole = function() end }
-    hs.caffeinate = { watcher = { new = stubWatcher().new, systemDidWake = 1, screensDidUnlock = 2, screensDidWake = 3 } }
+    hs.caffeinate = { watcher = { new = stubWatcher().new, systemDidWake = 1, screensDidUnlock = 2, screensDidWake = 3,
+        screensDidSleep = 4, systemWillSleep = 5, screensDidLock = 6 } }
     -- Load spoons the way Hammerspoon does, so init.lua itself can run under the mock.
     _G.spoon = {}
     hs.loadSpoon = function(name)

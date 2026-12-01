@@ -1,0 +1,474 @@
+[
+  {
+    "Command": [],
+    "Constant": [],
+    "Constructor": [],
+    "Deprecated": [],
+    "Field": [],
+    "Function": [],
+    "Method": [
+      {
+        "def": "DeskLights:start()",
+        "desc": "Start syncing the mat with the keyboard",
+        "doc": "Start syncing the mat with the keyboard.\n\nNotes:\n * The first start builds a small helper (needs Xcode Command Line Tools)\n * The helper runs under Hammerspoon's Input Monitoring permission, which the mat needs",
+        "name": "start",
+        "parameters": [],
+        "returns": [
+          "The DeskLights object"
+        ],
+        "signature": "DeskLights:start()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "DeskLights:stop()",
+        "desc": "Stop syncing and quit the helper",
+        "doc": "Stop syncing and quit the helper. The mat keeps its last colors.",
+        "name": "stop",
+        "parameters": [],
+        "returns": [
+          "The DeskLights object"
+        ],
+        "signature": "DeskLights:stop()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "DeskLights:configure(options)",
+        "desc": "Set several options at once; applies right away while running",
+        "doc": "Set several options at once, using the same names as the variables. While running, the new settings apply right away, e.g. :configure({ layerDelay = 0.08 }) to tune the sync.",
+        "name": "configure",
+        "parameters": [
+          "options"
+        ],
+        "returns": [
+          "The DeskLights object"
+        ],
+        "signature": "DeskLights:configure(options)",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "DeskLights:notify(options)",
+        "desc": "Light the mat up as a notification",
+        "doc": "Light the mat up as a notification until it's cleared or runs its course.\n\nParameters:\n * options - a table (a string is taken as the color):\n   * color - \"#RRGGBB\" or an hs.drawing.color table (default white)\n   * effect - \"pulse\" (default), \"flash\", \"chase\" or \"solid\"\n   * period - seconds per cycle (pulse 1.6, flash 0.5, chase 1.2)\n   * duration - seconds, or count - cycles; neither means until :clear(id)\n   * priority - the highest shows; ties go to the newest (default 0)\n   * id - reuse an id to replace that notification\n   * onDone - function(id), called when it ends by itself",
+        "name": "notify",
+        "parameters": [
+          "options"
+        ],
+        "returns": [
+          "The notification's id"
+        ],
+        "signature": "DeskLights:notify(options)",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "DeskLights:clear(id)",
+        "desc": "Clear a notification, or all of them",
+        "doc": "Clear the notification with this id, or every notification when id is nil. The mat fades back to the layer color.",
+        "name": "clear",
+        "parameters": [
+          "id"
+        ],
+        "returns": [
+          "The DeskLights object"
+        ],
+        "signature": "DeskLights:clear(id)",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "DeskLights:refresh()",
+        "desc": "Re-read the keyboard's layer colors",
+        "doc": "Re-read the keyboard's layer colors. They're also read whenever the keyboard connects and after Bazecor quits.",
+        "name": "refresh",
+        "parameters": [],
+        "returns": [
+          "The DeskLights object"
+        ],
+        "signature": "DeskLights:refresh()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "DeskLights:calibrate()",
+        "desc": "Match the mat to the keyboard by eye",
+        "doc": "Match the mat to the keyboard by eye: ←/→ change brightness and ↓/↑ saturation, live. Return keeps the values (printed to the console and copied as a line for init.lua), Escape puts the previous ones back; after 30 seconds without a key press it keeps them and lets go of the arrow keys.",
+        "name": "calibrate",
+        "parameters": [],
+        "returns": [
+          "The DeskLights object"
+        ],
+        "signature": "DeskLights:calibrate()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "DeskLights:diagnose()",
+        "desc": "Print what the helper has seen to the console",
+        "doc": "Print the helper's counters to the console: input reports from the keyboard, layer announcements, layer checks and corrections, Secure Keyboard Entry, and so on.",
+        "name": "diagnose",
+        "parameters": [],
+        "returns": [
+          "The DeskLights object"
+        ],
+        "signature": "DeskLights:diagnose()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "DeskLights:preview()",
+        "desc": "Play every notification effect once",
+        "doc": "Play every notification effect once: a pulse, a flash and a chase.",
+        "name": "preview",
+        "parameters": [],
+        "returns": [
+          "The DeskLights object"
+        ],
+        "signature": "DeskLights:preview()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "DeskLights:status()",
+        "desc": "What the spoon sees",
+        "doc": "What the spoon sees: { status, message, mat, keyboard, following (\"push\" or \"poll\"), firmware, layer, color, layerColors, keyboardReleased, matReleased }. Layers use Bazecor numbering (1 = first).",
+        "name": "status",
+        "parameters": [],
+        "returns": [
+          "A table"
+        ],
+        "signature": "DeskLights:status()",
+        "stripped_doc": "",
+        "type": "Method"
+      }
+    ],
+    "Variable": [
+      {
+        "def": "DeskLights.pollInterval",
+        "desc": "Seconds between asking for the layer, on older firmware",
+        "doc": "Seconds between asking the keyboard for its layer, on firmware older than 2.3 that doesn't announce layer changes (default: 0.03). Once a second while the screens sleep or the mat is away.",
+        "name": "pollInterval",
+        "signature": "DeskLights.pollInterval",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "DeskLights.fade",
+        "desc": "Crossfade when the mat changes color",
+        "doc": "Seconds the mat takes to crossfade to a new color (default: 0.08; 0 = instant)",
+        "name": "fade",
+        "signature": "DeskLights.fade",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "DeskLights.layerDelay",
+        "desc": "Hold layer changes to land with the keyboard",
+        "doc": "Seconds to hold a layer change before the mat shows it, because the keyboard's halves repaint a little after the layer changes (default: 0.05). Raise it if the mat changes first, lower it if the mat trails",
+        "name": "layerDelay",
+        "signature": "DeskLights.layerDelay",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "DeskLights.brightness",
+        "desc": "Mat brightness",
+        "doc": "Mat brightness from 0 to 1 (default: 1)",
+        "name": "brightness",
+        "signature": "DeskLights.brightness",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "DeskLights.saturation",
+        "desc": "Saturation of the layer colors on the mat",
+        "doc": "Saturation of the layer colors on the mat from 0 to 1 (default: 1). Lower blends them toward white, to match the keyboard's paler-looking underglow by eye; notifications keep their colors",
+        "name": "saturation",
+        "signature": "DeskLights.saturation",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "DeskLights.followKeyboardBrightness",
+        "desc": "Dim the mat with the keyboard",
+        "doc": "Also dim the mat with the keyboard's underglow brightness (default: true)",
+        "name": "followKeyboardBrightness",
+        "signature": "DeskLights.followKeyboardBrightness",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "DeskLights.layerColors",
+        "desc": "Per-layer color overrides",
+        "doc": "Per-layer color overrides with Bazecor numbering, e.g. { [2] = \"#FF0000\", [3] = false } (false = off). Default: {}, the keyboard's own colors",
+        "name": "layerColors",
+        "signature": "DeskLights.layerColors",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "DeskLights.offWhenScreensSleep",
+        "desc": "Dark mat while the screens sleep",
+        "doc": "Turn the mat off while the screens sleep (default: true)",
+        "name": "offWhenScreensSleep",
+        "signature": "DeskLights.offWhenScreensSleep",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "DeskLights.keyboardApps",
+        "desc": "Apps that get the keyboard to themselves",
+        "doc": "Bundle IDs of apps that get the keyboard to themselves: the spoon lets go of it while one runs (default: { \"com.dygmalab.bazecor\" })",
+        "name": "keyboardApps",
+        "signature": "DeskLights.keyboardApps",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "DeskLights.matApps",
+        "desc": "Apps that get the mat to themselves",
+        "doc": "Bundle IDs of apps that get the mat to themselves: the spoon leaves it alone while one runs (default: Razer Synapse, Razer Chroma, OpenRGB)",
+        "name": "matApps",
+        "signature": "DeskLights.matApps",
+        "stripped_doc": "",
+        "type": "Variable"
+      }
+    ],
+    "desc": "A Razer Chroma mouse mat in sync with a Dygma keyboard's layer colors, and a notification light",
+    "doc": "A Razer Chroma mouse mat in sync with a Dygma Defy keyboard: the mat glows in the underglow color of the keyboard's active layer, and your scripts can use it as a notification light. The keyboard is only read, never changed: the spoon listens for the layer changes the Defy announces (firmware 2.3+).\n\nDownload: [https://github.com/AndrewDryga/spoons/raw/main/DeskLights.spoon.zip](https://github.com/AndrewDryga/spoons/raw/main/DeskLights.spoon.zip)",
+    "items": [
+      {
+        "def": "DeskLights:start()",
+        "desc": "Start syncing the mat with the keyboard",
+        "doc": "Start syncing the mat with the keyboard.\n\nNotes:\n * The first start builds a small helper (needs Xcode Command Line Tools)\n * The helper runs under Hammerspoon's Input Monitoring permission, which the mat needs",
+        "name": "start",
+        "parameters": [],
+        "returns": [
+          "The DeskLights object"
+        ],
+        "signature": "DeskLights:start()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "DeskLights:stop()",
+        "desc": "Stop syncing and quit the helper",
+        "doc": "Stop syncing and quit the helper. The mat keeps its last colors.",
+        "name": "stop",
+        "parameters": [],
+        "returns": [
+          "The DeskLights object"
+        ],
+        "signature": "DeskLights:stop()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "DeskLights:configure(options)",
+        "desc": "Set several options at once; applies right away while running",
+        "doc": "Set several options at once, using the same names as the variables. While running, the new settings apply right away, e.g. :configure({ layerDelay = 0.08 }) to tune the sync.",
+        "name": "configure",
+        "parameters": [
+          "options"
+        ],
+        "returns": [
+          "The DeskLights object"
+        ],
+        "signature": "DeskLights:configure(options)",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "DeskLights:notify(options)",
+        "desc": "Light the mat up as a notification",
+        "doc": "Light the mat up as a notification until it's cleared or runs its course.\n\nParameters:\n * options - a table (a string is taken as the color):\n   * color - \"#RRGGBB\" or an hs.drawing.color table (default white)\n   * effect - \"pulse\" (default), \"flash\", \"chase\" or \"solid\"\n   * period - seconds per cycle (pulse 1.6, flash 0.5, chase 1.2)\n   * duration - seconds, or count - cycles; neither means until :clear(id)\n   * priority - the highest shows; ties go to the newest (default 0)\n   * id - reuse an id to replace that notification\n   * onDone - function(id), called when it ends by itself",
+        "name": "notify",
+        "parameters": [
+          "options"
+        ],
+        "returns": [
+          "The notification's id"
+        ],
+        "signature": "DeskLights:notify(options)",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "DeskLights:clear(id)",
+        "desc": "Clear a notification, or all of them",
+        "doc": "Clear the notification with this id, or every notification when id is nil. The mat fades back to the layer color.",
+        "name": "clear",
+        "parameters": [
+          "id"
+        ],
+        "returns": [
+          "The DeskLights object"
+        ],
+        "signature": "DeskLights:clear(id)",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "DeskLights:refresh()",
+        "desc": "Re-read the keyboard's layer colors",
+        "doc": "Re-read the keyboard's layer colors. They're also read whenever the keyboard connects and after Bazecor quits.",
+        "name": "refresh",
+        "parameters": [],
+        "returns": [
+          "The DeskLights object"
+        ],
+        "signature": "DeskLights:refresh()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "DeskLights:calibrate()",
+        "desc": "Match the mat to the keyboard by eye",
+        "doc": "Match the mat to the keyboard by eye: ←/→ change brightness and ↓/↑ saturation, live. Return keeps the values (printed to the console and copied as a line for init.lua), Escape puts the previous ones back; after 30 seconds without a key press it keeps them and lets go of the arrow keys.",
+        "name": "calibrate",
+        "parameters": [],
+        "returns": [
+          "The DeskLights object"
+        ],
+        "signature": "DeskLights:calibrate()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "DeskLights:diagnose()",
+        "desc": "Print what the helper has seen to the console",
+        "doc": "Print the helper's counters to the console: input reports from the keyboard, layer announcements, layer checks and corrections, Secure Keyboard Entry, and so on.",
+        "name": "diagnose",
+        "parameters": [],
+        "returns": [
+          "The DeskLights object"
+        ],
+        "signature": "DeskLights:diagnose()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "DeskLights:preview()",
+        "desc": "Play every notification effect once",
+        "doc": "Play every notification effect once: a pulse, a flash and a chase.",
+        "name": "preview",
+        "parameters": [],
+        "returns": [
+          "The DeskLights object"
+        ],
+        "signature": "DeskLights:preview()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "DeskLights:status()",
+        "desc": "What the spoon sees",
+        "doc": "What the spoon sees: { status, message, mat, keyboard, following (\"push\" or \"poll\"), firmware, layer, color, layerColors, keyboardReleased, matReleased }. Layers use Bazecor numbering (1 = first).",
+        "name": "status",
+        "parameters": [],
+        "returns": [
+          "A table"
+        ],
+        "signature": "DeskLights:status()",
+        "stripped_doc": "",
+        "type": "Method"
+      },
+      {
+        "def": "DeskLights.pollInterval",
+        "desc": "Seconds between asking for the layer, on older firmware",
+        "doc": "Seconds between asking the keyboard for its layer, on firmware older than 2.3 that doesn't announce layer changes (default: 0.03). Once a second while the screens sleep or the mat is away.",
+        "name": "pollInterval",
+        "signature": "DeskLights.pollInterval",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "DeskLights.fade",
+        "desc": "Crossfade when the mat changes color",
+        "doc": "Seconds the mat takes to crossfade to a new color (default: 0.08; 0 = instant)",
+        "name": "fade",
+        "signature": "DeskLights.fade",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "DeskLights.layerDelay",
+        "desc": "Hold layer changes to land with the keyboard",
+        "doc": "Seconds to hold a layer change before the mat shows it, because the keyboard's halves repaint a little after the layer changes (default: 0.05). Raise it if the mat changes first, lower it if the mat trails",
+        "name": "layerDelay",
+        "signature": "DeskLights.layerDelay",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "DeskLights.brightness",
+        "desc": "Mat brightness",
+        "doc": "Mat brightness from 0 to 1 (default: 1)",
+        "name": "brightness",
+        "signature": "DeskLights.brightness",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "DeskLights.saturation",
+        "desc": "Saturation of the layer colors on the mat",
+        "doc": "Saturation of the layer colors on the mat from 0 to 1 (default: 1). Lower blends them toward white, to match the keyboard's paler-looking underglow by eye; notifications keep their colors",
+        "name": "saturation",
+        "signature": "DeskLights.saturation",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "DeskLights.followKeyboardBrightness",
+        "desc": "Dim the mat with the keyboard",
+        "doc": "Also dim the mat with the keyboard's underglow brightness (default: true)",
+        "name": "followKeyboardBrightness",
+        "signature": "DeskLights.followKeyboardBrightness",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "DeskLights.layerColors",
+        "desc": "Per-layer color overrides",
+        "doc": "Per-layer color overrides with Bazecor numbering, e.g. { [2] = \"#FF0000\", [3] = false } (false = off). Default: {}, the keyboard's own colors",
+        "name": "layerColors",
+        "signature": "DeskLights.layerColors",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "DeskLights.offWhenScreensSleep",
+        "desc": "Dark mat while the screens sleep",
+        "doc": "Turn the mat off while the screens sleep (default: true)",
+        "name": "offWhenScreensSleep",
+        "signature": "DeskLights.offWhenScreensSleep",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "DeskLights.keyboardApps",
+        "desc": "Apps that get the keyboard to themselves",
+        "doc": "Bundle IDs of apps that get the keyboard to themselves: the spoon lets go of it while one runs (default: { \"com.dygmalab.bazecor\" })",
+        "name": "keyboardApps",
+        "signature": "DeskLights.keyboardApps",
+        "stripped_doc": "",
+        "type": "Variable"
+      },
+      {
+        "def": "DeskLights.matApps",
+        "desc": "Apps that get the mat to themselves",
+        "doc": "Bundle IDs of apps that get the mat to themselves: the spoon leaves it alone while one runs (default: Razer Synapse, Razer Chroma, OpenRGB)",
+        "name": "matApps",
+        "signature": "DeskLights.matApps",
+        "stripped_doc": "",
+        "type": "Variable"
+      }
+    ],
+    "name": "DeskLights",
+    "stripped_doc": "",
+    "submodules": [],
+    "type": "Module"
+  }
+]

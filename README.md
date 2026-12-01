@@ -24,6 +24,10 @@ Warning! Large chucks of this repo (especially documentation) are vibe-coded, so
 
 5. **[Meetings](#meetings)** - Never miss a meeting: menu bar countdown, reminder cards and one-key Join
 
+**Desk:**
+
+6. **[DeskLights](#desklights)** - A Razer Chroma mouse mat that follows your Dygma keyboard's layer colors and lights up for notifications
+
 ## 📦 Installation
 
 ### Method 1: Direct Download
@@ -34,6 +38,7 @@ Download the Spoons directly:
 - [WindowManager.spoon.zip](https://github.com/AndrewDryga/spoons/releases/latest/download/WindowManager.spoon.zip)
 - [ShowKeyPresses.spoon.zip](https://github.com/AndrewDryga/spoons/releases/latest/download/ShowKeyPresses.spoon.zip)
 - [Meetings.spoon.zip](https://github.com/AndrewDryga/spoons/releases/latest/download/Meetings.spoon.zip)
+- [DeskLights.spoon.zip](https://github.com/AndrewDryga/spoons/releases/latest/download/DeskLights.spoon.zip)
 
 Double-click the downloaded `.spoon.zip` files to install.
 
@@ -444,6 +449,87 @@ helper as a new app, so the spoon asks for calendar access once more.
 Google calendars shared with your account (a team calendar, for example) only reach
 macOS Calendar after you tick them at
 [calendar.google.com/calendar/syncselect](https://calendar.google.com/calendar/syncselect).
+
+## DeskLights
+
+Your Razer Chroma mouse mat, in sync with your Dygma Defy: the mat glows in the
+underglow color of the keyboard's active layer and follows every layer switch. Your
+scripts can also use it as a notification light.
+
+### Features
+- **Layer sync**: hold or lock a layer and the mat takes that layer's underglow color
+  (the most used one, if a layer mixes several), dimmed along with the keyboard. The
+  Defy announces each layer change (firmware 2.3+, the same signal Bazecor's Layer Lens
+  uses), so nothing polls; older firmware is asked every 30 ms instead
+- **Notifications**: `pulse`, `flash`, `chase` (a light running around the mat) or
+  `solid`, for a while, for a few cycles or until cleared; the mat fades back after
+- **Hands off the keyboard**: it is only ever listened to and asked questions (which
+  colors the layers use), never told to change anything. While **Bazecor** is running
+  the spoon doesn't touch the keyboard's serial port and re-reads the colors after you
+  quit it; while **Razer Synapse** or **OpenRGB** is running it leaves the mat alone
+- **Off with the screens**: the mat goes dark while the screens sleep
+- Lighting presets you cycle with the keyboard's LED keys (rainbow, solid colors) aren't
+  mirrored: the keyboard doesn't report what they show, so the mat keeps the layer color
+- Costs Hammerspoon nothing: a small helper does all the device talking and sits idle
+  between layer changes
+
+Supported: Razer Strider Chroma, Dygma Defy (wired over USB).
+
+### Configuration
+
+```lua
+hs.loadSpoon("DeskLights")
+
+-- Optional
+spoon.DeskLights.fade = 0.08                -- crossfade between colors, seconds (0 = instant)
+spoon.DeskLights.layerDelay = 0.05          -- hold layer changes so the mat lands with the keyboard
+spoon.DeskLights.brightness = 1.0           -- mat brightness, 0..1
+spoon.DeskLights.saturation = 1.0           -- layer colors' saturation on the mat (lower = whiter)
+spoon.DeskLights.layerColors = {            -- override layer colors (Bazecor numbering)
+    [3] = "#FF0000",
+    [4] = false,                            -- mat off on layer 4
+}
+
+spoon.DeskLights:start()
+
+-- Tune while it runs (applies right away), e.g. from the Hammerspoon console:
+spoon.DeskLights:configure({ layerDelay = 0.08 })
+```
+
+The keyboard's halves repaint their LEDs a little after the layer changes (the new
+layer has to reach them over the cable or radio), so the mat waits `layerDelay` to land
+with them. If the mat still changes first, raise it; if it trails, lower it.
+
+The mat gets the keyboard's exact colors and underglow brightness, but its LEDs and
+diffuser aren't the keyboard's, so the same color can look a bit different. Match them
+by eye with `spoon.DeskLights:calibrate()`: ←/→ brightness, ↓/↑ saturation (lower looks
+whiter, like the Defy's underglow), ⏎ keeps them and copies the line for your
+`init.lua`, esc undoes.
+
+### Notifications
+
+```lua
+-- Pulse red three times
+spoon.DeskLights:notify({ color = "#FF3B30", effect = "pulse", count = 3 })
+
+-- Chase until cleared, above other notifications
+local id = spoon.DeskLights:notify({ color = "#FFFFFF", effect = "chase", priority = 10 })
+spoon.DeskLights:clear(id)
+
+-- Flash for 5 seconds, then do something
+spoon.DeskLights:notify({ color = "#FFCC00", effect = "flash", duration = 5,
+    onDone = function() print("done") end })
+
+spoon.DeskLights:preview()                  -- see every effect once
+```
+
+### Setup
+
+The first `:start()` builds a tiny helper (requires Xcode Command Line Tools:
+`xcode-select --install`) into `~/Library/Application Support/Hammerspoon/DeskLights`.
+Hammerspoon runs it, so it uses Hammerspoon's **Input Monitoring** permission to reach
+the mat; if macOS blocks it, the spoon tells you where to allow it (then reload
+Hammerspoon).
 
 ## 🔧 Advanced Usage
 
